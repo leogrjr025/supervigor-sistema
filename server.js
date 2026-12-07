@@ -134,6 +134,11 @@ app.get("/api/nomes", auth, (req, res) => {
 /* dados */
 function colOk(req, res, next) { if (!COLS.includes(req.params.col)) return res.status(404).json({ error: "colecao" }); next(); }
 app.get("/api/c/:col", auth, colOk, (req, res) => res.json(q.list.all(req.params.col).map(rowOut)));
+app.get("/api/c/:col/:id", auth, colOk, (req, res) => {
+  const r = q.get.get(req.params.col, req.params.id);
+  if (!r) return res.status(404).json({ error: "nao_existe", code: "not-found" });
+  res.json(rowOut(r));
+});
 app.put("/api/c/:col/:id", auth, colOk, (req, res) => {
   const { col, id } = req.params;
   if (SO_ADMIN_ESCREVE.includes(col) && req.user.role !== "admin") return res.status(403).json({ error: "sem_permissao", code: "permission-denied" });

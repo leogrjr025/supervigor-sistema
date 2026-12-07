@@ -275,6 +275,7 @@ td.sub{color:var(--ink-2)}
         },
         doc: function(id){
           return {
+            get: function(){ return api("GET", "/api/c/" + col + "/" + encodeURIComponent(id)).then(function(r){ return { exists: true, id: id, data: function(){ return r.data; } }; }, function(e){ if(e.status === 404) return { exists: false, id: id, data: function(){ return undefined; } }; throw e; }); },
             set: function(d){ return api("PUT", "/api/c/" + col + "/" + encodeURIComponent(id), d).then(function(){ return refresca(col); }); },
             update: function(d){ return api("PATCH", "/api/c/" + col + "/" + encodeURIComponent(id), d).then(function(){ return refresca(col); }); },
             delete: function(){ return api("DELETE", "/api/c/" + col + "/" + encodeURIComponent(id)).then(function(){ return refresca(col); }); }
