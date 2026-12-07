@@ -1165,9 +1165,10 @@ function nomeDe(id){ if(!id) return "—"; return S.nomes[id] || (id === S.uid ?
 function dh(ts){ var d = new Date(ts); return isNaN(d.getTime()) ? "—" : d.toLocaleString("pt-BR"); }
 var pedidos = {};
 async function resolveNomes(list){
+  if(!S.userCap) return;
   var ids = [];
   list.forEach(function(x){ if(x && x.por && S.nomes[x.por] === undefined && !pedidos[x.por]){ pedidos[x.por] = 1; ids.push(x.por); } });
-  if(!ids.length || !S.userCap) return;
+  if(!ids.length) return;
   try{
     var ps = await S.userCap.profiles(ids.slice(0, 64));
     ids.forEach(function(id){ S.nomes[id] = (ps && ps[id] && ps[id].name) || ""; });
