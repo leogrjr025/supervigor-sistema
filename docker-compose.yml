@@ -1,0 +1,22 @@
+services:
+  app:
+    build: https://github.com/leogrjr025/supervigor-sistema.git#main
+    restart: always
+    environment:
+      - DATA_DIR=/data
+    volumes:
+      - sv_dados:/data
+  caddy:
+    image: caddy:2
+    restart: always
+    command: caddy reverse-proxy --from sistema.supervigor.ind.br --to app:3000
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy_data:/data
+    depends_on:
+      - app
+volumes:
+  sv_dados:
+  caddy_data:
