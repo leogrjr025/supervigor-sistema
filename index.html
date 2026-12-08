@@ -473,7 +473,7 @@ td.sub{color:var(--ink-2)}
     </div>
     <div class="card">
       <h2 class="t">Próximos vencimentos</h2>
-      <p class="hint">Ordem FEFO: o que vence primeiro sai primeiro.</p>
+      <p class="hint">Ordem FEFO: o que vence primeiro sai primeiro. A barra mostra quanto ainda resta de cada lote; a cor mostra a situação do vencimento.</p>
       <div id="p-fefo"></div>
     </div>
     <div class="card">
@@ -961,7 +961,9 @@ function alertHtml(kind, titulo, itens){
   return '<div class="alert ' + kind + '"><b>' + esc(titulo) + '</b><br>' + itens.map(esc).join("<br>") + '</div>';
 }
 function lotHtml(l, kind, semAcoes){
-  var s = statusVal(l.val), pct = Math.round(vidaPct(l) * 100);
+  var s = statusVal(l.val), ini = l.qtdInicial > 0 ? l.qtdInicial : l.qtd;
+  /* a barra mostra quanto ainda resta do lote (saldo atual ÷ quantidade que entrou); a cor indica o vencimento */
+  var pct = ini > 0 ? Math.max(0, Math.min(100, Math.round(l.qtd / ini * 100))) : 0;
   var cls = s.key === "crit" ? "vida crit" : (s.key === "warn" ? "vida warn" : "vida");
   var un = kind === "pa" ? "sc" : "kg";
   var kgTxt = kind === "pa" && l.pesoUn ? " · " + fmtKg(l.qtd * l.pesoUn) + " kg" : "";
@@ -970,7 +972,7 @@ function lotHtml(l, kind, semAcoes){
     + '<div class="l1"><span class="code">' + (semAcoes ? '<span class="tag">' + (kind === "pa" ? "PA" : "MP") + '</span>' + esc(l.produto) + ' · ' : '')
     + 'Lote <span class="mono">' + esc(l.lote) + '</span>' + sub + '</span><span class="qt">' + fmtU(l.qtd, un) + ' ' + un + kgTxt + '</span></div>'
     + '<div class="l2"><span>Fab ' + br(l.fab) + ' · Val ' + br(l.val) + '</span><span class="st ' + s.key + '">' + esc(s.txt) + '</span></div>'
-    + '<div class="' + cls + '"><i style="width:' + pct + '%"></i></div>'
+    + '<div class="' + cls + '" title="Resta ' + pct + '% do lote"><i style="width:' + pct + '%"></i></div>'
     + (l.obs ? '<div class="l2"><span>' + esc(l.obs) + '</span></div>' : '')
     + (semAcoes ? '' : '<div class="lot-acts">'
       + '<button class="btn small" data-act="' + kind + '-baixa" data-id="' + esc(l.id) + '">' + (kind === "pa" ? "Dar saída" : "Dar baixa") + '</button>'
@@ -1616,7 +1618,47 @@ async function concluirOrdem(o){
   });
   if(!v) return;
   var qtdIn = parseNum(v.qtd), sacos = paraMP ? r3(qtdIn / o.pesoUn) : qtdIn, kgReal = paraMP ? qtdIn : r3(qtdIn * o.pesoUn);
-  var itens = calcItens(o.itens, kgReal, o.kgTotal, o.escolha);
+  /* passo 2: lote de cada matéria-prima realmente usado (já vem o lote planejado) */
+  var plano = calcItens(o.itens, kgReal, o.kgTotal, o.escolha), escolhaFinal = {}, mudancas = [], itens;
+  var campos = [], mpDoCampo = {};
+  plano.forEach(function(it, ix){
+    var lots = S.lotes.filter(function(l){ return norm(l.produto) === norm(it.mp) && l.qtd > 0.0005 && (l.unidade || "kg") === "kg" && (daysTo(l.val) === null || daysTo(l.val) >= 0); }).sort(byVal);
+    if(!lots.length) return;
+    var def = it.alloc.length ? it.alloc[0].loteId : lots[0].id;
+    mpDoCampo["l" + ix] = { it: it, def: def, lots: lots };
+    campos.push({ key: "l" + ix, label: it.mp + " · " + fmtKg(it.kg) + " kg", type: "select", value: def,
+      options: lots.map(function(l){ return { v: l.id, t: "Lote " + l.lote + " · saldo " + fmtKg(l.qtd) + " kg · val " + br(l.val) }; }) });
+  });
+  while(true){
+    if(campos.length){
+      var v2 = await formModal({
+        title: "Lotes de matéria-prima usados",
+        desc: "Confira de qual lote saiu cada matéria-prima. Já vem marcado o lote escolhido na ordem; troque se foi usado outro. Se o lote não tiver saldo para tudo, o restante sai do próximo a vencer.",
+        ok: "Continuar", fields: campos
+      });
+      if(!v2) return;
+      escolhaFinal = {};
+      Object.keys(mpDoCampo).forEach(function(k){ escolhaFinal[norm(mpDoCampo[k].it.mp)] = v2[k]; });
+    }
+    itens = calcItens(o.itens, kgReal, o.kgTotal, escolhaFinal);
+    mudancas = [];
+    Object.keys(mpDoCampo).forEach(function(k){
+      var m = mpDoCampo[k], fin = itens[plano.indexOf(m.it)], novo = fin.alloc.length ? fin.alloc[0].loteId : null;
+      if(novo && novo !== m.def){
+        var lo = m.lots.filter(function(l){ return l.id === m.def; })[0], ln = m.lots.filter(function(l){ return l.id === novo; })[0];
+        mudancas.push(m.it.mp + ": lote " + (lo ? lo.lote : "planejado") + " → " + (ln ? ln.lote : "?"));
+      }
+    });
+    var resumo = itens.map(function(i){
+      return i.mp + ": " + (i.alloc.length ? i.alloc.map(function(a){ return "lote " + a.lote + " (" + fmtKg(a.kg) + " kg)"; }).join(" + ") : "sem saldo") + (i.falta > 0 ? " — faltam " + fmtKg(i.falta) + " kg" : "");
+    }).join("\n");
+    var okRes = await confirmar("Confirmar baixa de matéria-prima",
+      "Estes lotes vão sair do estoque ao concluir " + opLabel(o.num) + ":\n\n" + resumo + (mudancas.length ? "\n\nLotes trocados em relação à ordem:\n" + mudancas.join("\n") : ""),
+      "Confirmar e concluir");
+    if(okRes) break;
+    if(!campos.length) return;
+    /* "Cancelar" volta para a escolha de lotes; para sair de vez, cancele a tela de lotes */
+  }
   var faltas = itens.filter(function(i){ return i.falta > 0; });
   if(faltas.length){
     var go = await confirmar("Falta matéria-prima no estoque", "Não há saldo suficiente de:\n" + faltas.map(function(i){ return i.mp + " (faltam " + fmtKg(i.falta) + " kg)"; }).join("\n")
@@ -1662,7 +1704,7 @@ async function concluirOrdem(o){
     }
     await S.db.collection("ordens").doc(o.id).update({ status: "concluida", qtdReal: sacos, kgReal: kgReal, lotePA: loteNovo, valPA: v.val, destino: paraMP ? "mp" : "pa", concluidaEm: new Date().toISOString(),
       consumo: itens.map(function(i){ return { mp: i.mp, kg: i.kg, alloc: i.alloc, falta: i.falta, vencido: 0 }; }), concluidaPor: S.uid || null });
-    await logAcao("Ordem concluída", opLabel(o.num) + " · " + o.produto + " · " + (paraMP ? fmtKg(kgReal) + " kg lançados como matéria-prima (" + mpNome + ")" : fmtQ(sacos) + " sacos") + " · lote " + loteNovo, { ordem: o.num });
+    await logAcao("Ordem concluída", opLabel(o.num) + " · " + o.produto + " · " + (paraMP ? fmtKg(kgReal) + " kg lançados como matéria-prima (" + mpNome + ")" : fmtQ(sacos) + " sacos") + " · lote " + loteNovo + (mudancas.length ? " · lotes de MP trocados: " + mudancas.join("; ") : ""), { ordem: o.num });
     return true;
   });
   if(ok) toast(opLabel(o.num) + " concluída. " + (paraMP ? fmtKg(kgReal) + " kg entraram no estoque de matéria-prima." : fmtQ(sacos) + " sacos entraram no estoque."));
