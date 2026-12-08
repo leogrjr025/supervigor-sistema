@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user_id TEXT NOT NUL
 `);
 
 /* ---- permissões ---- */
-const COLS = ["lotes", "mov", "pa", "pacat", "formulas", "ordens", "mps", "log", "carregamentos"];
+const COLS = ["inventarios", "lotes", "mov", "pa", "pacat", "formulas", "ordens", "mps", "log", "carregamentos"];
 const IMUTAVEIS = ["mov", "log"];                 // só criar, nunca alterar/apagar
 const SO_ADMIN_ESCREVE = ["formulas", "pacat"];    // catálogo/fórmulas: só administrador
 const ROLES = ["admin", "operador"];
