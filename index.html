@@ -317,7 +317,7 @@ td.sub{color:var(--ink-2)}
     "#svlog .er{color:#b3261e;font-size:13px;margin-top:10px;min-height:16px}" +
     "#svlog button.sc{margin:6px 6px 0 0;padding:7px 10px;border:1px solid #c9d3cc;background:#f5f8f6;border-radius:7px;cursor:pointer;font-size:13px}" +
     "#svlog table{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px}#svlog td,#svlog th{padding:6px 4px;border-bottom:1px solid #e3e9e5;text-align:left}" +
-    "#svuser{cursor:pointer}body.role-operador [data-act$='-excluir'],body.role-operador [data-act$='-ajuste'],body.role-operador [data-act^='f-'],body.role-operador [data-act^='pc-']{display:none!important}";
+    "#svuser{cursor:pointer}body.role-operador [data-act='cg-cancelar-final'],body.role-operador [data-act$='-excluir'],body.role-operador [data-act$='-ajuste'],body.role-operador [data-act^='f-'],body.role-operador [data-act^='pc-']{display:none!important}";
   document.head.appendChild(css);
 
   var ov = null;
@@ -629,8 +629,8 @@ td.sub{color:var(--ink-2)}
   <!-- CARREGAMENTOS -->
   <section id="v-carregamentos" hidden>
     <div class="card" id="cg-form-card" hidden>
-      <h2 class="t">Novo carregamento</h2>
-      <p class="hint">Informe o motorista e o responsável, depois escolha produto, lote e quantidade de cada item. Também dá para carregar matéria-prima (sal, farelo etc.), em kg. Ao registrar, a quantidade sai do estoque na hora. Os lotes aparecem do que vence primeiro para o que vence depois.</p>
+      <h2 class="t" id="cg-titulo">Novo carregamento</h2>
+      <p class="hint" id="cg-hint">Monte a folha de carregamento: informe o motorista e o responsável, depois escolha produto, lote e quantidade de cada item (também dá para carregar matéria-prima, em kg). Ao salvar, o carregamento fica <b>em andamento</b> e o estoque ainda <b>não</b> é baixado. Emita o PDF, carregue o caminhão e, quando terminar, clique em <b>Finalizar carregamento</b>.</p>
       <div class="row">
         <div class="f"><label for="cg-mot">Motorista</label><input id="cg-mot" placeholder="Nome do motorista"></div>
         <div class="f"><label for="cg-resp">Responsável pelo carregamento</label><input id="cg-resp" placeholder="Nome do responsável"></div>
@@ -641,7 +641,7 @@ td.sub{color:var(--ink-2)}
       <div class="row"><div class="f wide"><label for="cg-obs">Observação</label><input id="cg-obs" placeholder="opcional (placa, cliente, nota fiscal)"></div></div>
       <div id="cg-resumo" class="resumo"></div>
       <div class="actions" style="margin-top:14px">
-        <button class="btn primary" type="button" data-act="cg-salvar">Registrar carregamento</button>
+        <button class="btn primary" type="button" data-act="cg-salvar" id="cg-btn-salvar">Salvar carregamento</button>
         <button class="btn" type="button" data-act="cg-fechar">Fechar</button>
       </div>
     </div>
@@ -780,7 +780,7 @@ function toast(msg){
 /* ========== estado ========== */
 var S = {
   db: null, lotes: [], pa: [], formulas: [], ordens: [], movs: [], mps: [], log: [], uid: null, userCap: null, meuNome: "", nomes: {},
-  pacat: [], cargas: [], invs: [], invAberto: null, invDraft: {}, invFiltro: { q: "", so: "todos" }, cgMes: "", loaded: {}, view: "painel", busy: false,
+  pacat: [], cargas: [], cgEdit: null, invs: [], invAberto: null, invDraft: {}, invFiltro: { q: "", so: "todos" }, cgMes: "", loaded: {}, view: "painel", busy: false,
   mpBusca: "", mpZero: false, paBusca: "", paZero: false,
   ordFiltro: "abertas", histFiltro: "todos", openOrd: {}, editF: null, loteTouched: false, valTouched: false, batTouched: false
 };
@@ -1996,13 +1996,22 @@ function cgPreencheLotes(row){
 function cgInfo(row){
   var s = cgSel($(".cg-prod", row).value), l = porId(s.cat === "mp" ? S.lotes : S.pa, $(".cg-lote", row).value), q = parseNum($(".cg-qtd", row).value), el = $(".cg-info", row);
   if(!l){ el.textContent = ""; return; }
+  var res = cgReservado(l.id, s.cat), resTxt = res > 0 ? " · já em outros carregamentos em andamento: " + (s.cat === "mp" ? fmtKg(res) + " kg" : fmtQ(res) + " sc") : "";
   if(s.cat === "mp"){
-    el.textContent = (!isNaN(q) && q > 0 && q > l.qtd + 0.0005) ? "MAIOR que o saldo (" + fmtKg(l.qtd) + " kg)" : "Saldo do lote: " + fmtKg(l.qtd) + " kg";
+    el.textContent = ((!isNaN(q) && q > 0 && q > l.qtd + 0.0005) ? "MAIOR que o saldo (" + fmtKg(l.qtd) + " kg)" : "Saldo do lote: " + fmtKg(l.qtd) + " kg") + resTxt;
     return;
   }
   var t = "Saldo do lote: " + fmtQ(l.qtd) + " sc";
   if(!isNaN(q) && q > 0) t = fmtKg(r3(q * (Number(l.pesoUn) || 0))) + " kg" + (q > l.qtd + 0.0005 ? " · MAIOR que o saldo (" + fmtQ(l.qtd) + " sc)" : "");
-  el.textContent = t;
+  el.textContent = t + resTxt;
+}
+function cgReservado(loteId, cat){
+  var t = 0;
+  S.cargas.forEach(function(c){
+    if(c.status !== "carregando" || c.id === S.cgEdit) return;
+    c.itens.forEach(function(i){ if((i.cat === "mp") === (cat === "mp") && (cat === "mp" ? i.loteId : i.paLoteId) === loteId) t += cat === "mp" ? i.kg : i.sacos; });
+  });
+  return r3(t);
 }
 function cgLer(){
   var itens = [], usado = {};
@@ -2029,9 +2038,30 @@ function cgResumo(){
   el.textContent = l.itens.length + (l.itens.length === 1 ? " item" : " itens") + " · " + (sc > 0 ? fmtQ(r3(sc)) + " sc · " : "") + fmtKg(r3(kg)) + " kg";
 }
 function cgAbrir(){
+  S.cgEdit = null; $("#cg-titulo").textContent = "Novo carregamento"; $("#cg-btn-salvar").textContent = "Salvar carregamento";
   $("#cg-mot").value = ""; $("#cg-resp").value = S.meuNome || ""; $("#cg-obs").value = ""; $("#cg-data").value = isoToday();
   $("#cg-itens").innerHTML = cgRowHtml(); $("#cg-resumo").textContent = "";
   $("#cg-form-card").hidden = false; $("#cg-mot").focus();
+}
+function cgEditar(c){
+  if(c.status !== "carregando"){ toast("Só dá para alterar carregamento em andamento."); return; }
+  S.cgEdit = c.id; $("#cg-titulo").textContent = "Alterar " + cgLabel(c.num); $("#cg-btn-salvar").textContent = "Salvar alterações";
+  $("#cg-mot").value = c.motorista || ""; $("#cg-resp").value = c.responsavel || ""; $("#cg-obs").value = c.obs || ""; $("#cg-data").value = c.data || isoToday();
+  var box = $("#cg-itens"); box.innerHTML = "";
+  c.itens.forEach(function(it){
+    box.insertAdjacentHTML("beforeend", cgRowHtml());
+    var row = box.lastElementChild, mp = it.cat === "mp";
+    $(".cg-prod", row).value = (mp ? "mp|" : "pa|") + it.produto; cgPreencheLotes(row);
+    var sel = $(".cg-lote", row), lid = mp ? it.loteId : it.paLoteId;
+    if(!Array.prototype.some.call(sel.options, function(o){ return o.value === lid; })) sel.insertAdjacentHTML("afterbegin", '<option value="' + esc(lid) + '">' + esc(it.lote) + ' · sem saldo</option>');
+    sel.value = lid; $(".cg-qtd", row).value = String(mp ? it.kg : it.sacos).replace(".", ","); cgInfo(row);
+  });
+  cgResumo(); $("#cg-form-card").hidden = false; $("#cg-form-card").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+function cgItensDe(ler){
+  return ler.itens.map(function(i){ var l = i.lote;
+    if(i.cat === "mp") return { cat: "mp", loteId: l.id, mpId: l.mpId || null, produto: l.produto, lote: l.lote, sacos: 0, pesoUn: 0, kg: r3(i.qtd), fab: l.fab || "", val: l.val || "" };
+    return { cat: "pa", paLoteId: l.id, paId: l.paId || null, produto: l.produto, lote: l.lote, sacos: i.sacos, pesoUn: Number(l.pesoUn) || 0, kg: r3(i.sacos * (Number(l.pesoUn) || 0)), fab: l.fab || "", val: l.val || "" }; });
 }
 async function cgSalvar(){
   var data = $("#cg-data").value, mot = $("#cg-mot").value.trim(), resp = $("#cg-resp").value.trim(), obs = $("#cg-obs").value.trim();
@@ -2039,30 +2069,69 @@ async function cgSalvar(){
   if(!resp){ toast("Informe o responsável pelo carregamento."); return; }
   if(!data){ toast("Informe a data."); return; }
   var ler = cgLer(); if(ler.erro){ toast(ler.erro); return; }
+  var edit = S.cgEdit ? porId(S.cargas, S.cgEdit) : null;
+  if(S.cgEdit && (!edit || edit.status !== "carregando")){ toast("Este carregamento já foi finalizado ou cancelado e não pode mais ser alterado."); $("#cg-form-card").hidden = true; return; }
   var ok = await guard(async function(){
-    var num = S.cargas.reduce(function(m, c){ return Math.max(m, c.num); }, 0) + 1, id = uid();
-    var itens = ler.itens.map(function(i){ var l = i.lote;
-      if(i.cat === "mp") return { cat: "mp", loteId: l.id, mpId: l.mpId || null, produto: l.produto, lote: l.lote, sacos: 0, pesoUn: 0, kg: r3(i.qtd), fab: l.fab || "", val: l.val || "" };
-      return { cat: "pa", paLoteId: l.id, paId: l.paId || null, produto: l.produto, lote: l.lote, sacos: i.sacos, pesoUn: Number(l.pesoUn) || 0, kg: r3(i.sacos * (Number(l.pesoUn) || 0)), fab: l.fab || "", val: l.val || "" }; });
+    var itens = cgItensDe(ler);
     var totS = r3(itens.reduce(function(t, i){ return t + i.sacos; }, 0)), totK = r3(itens.reduce(function(t, i){ return t + i.kg; }, 0));
-    await S.db.collection("carregamentos").doc(id).set({ id: id, num: num, data: data, motorista: mot, responsavel: resp, obs: obs, status: "ativo", baixado: false, itens: itens, totalSacos: totS, totalKg: totK, criadoEm: new Date().toISOString(), por: S.uid || null });
-    for(var k = 0; k < itens.length; k++){
-      var it = itens[k];
-      if(it.cat === "mp"){
-        var lm = porId(S.lotes, it.loteId); if(!lm) continue;
-        await S.db.collection("lotes").doc(lm.id).update({ qtd: r3(Math.max(0, lm.qtd - it.kg)) });
-        await addMov({ cat: "mp", tipo: "baixa", loteId: lm.id, produto: lm.produto, lote: lm.lote, qtd: it.kg, unidade: "kg", data: data, carga: num, obs: "venda de matéria-prima · carregamento " + cgLabel(num) + " · motorista " + mot });
-        continue;
-      }
-      var l = porId(S.pa, it.paLoteId); if(!l) continue;
-      await S.db.collection("pa").doc(l.id).update({ qtd: r3(Math.max(0, l.qtd - it.sacos)) });
-      await addMov({ cat: "pa", tipo: "baixa", loteId: l.id, produto: l.produto, lote: l.lote, qtd: it.sacos, unidade: "sc", data: data, carga: num, obs: "carregamento " + cgLabel(num) + " · motorista " + mot });
+    if(edit){
+      await S.db.collection("carregamentos").doc(edit.id).update({ data: data, motorista: mot, responsavel: resp, obs: obs, itens: itens, totalSacos: totS, totalKg: totK, alteradoEm: new Date().toISOString(), alteradoPor: S.uid || null });
+      await logAcao("Carregamento alterado", cgLabel(edit.num) + " · " + mot + " · " + cgQtTxt(totS, totK), { carga: edit.num });
+      return edit.num;
     }
-    await S.db.collection("carregamentos").doc(id).update({ baixado: true });
-    await logAcao("Carregamento registrado", cgLabel(num) + " · " + mot + " · " + (totS > 0 ? fmtQ(totS) + " sc · " : "") + fmtKg(totK) + " kg", { carga: num });
+    var num = S.cargas.reduce(function(m, c){ return Math.max(m, c.num); }, 0) + 1, id = uid();
+    await S.db.collection("carregamentos").doc(id).set({ id: id, num: num, data: data, motorista: mot, responsavel: resp, obs: obs, status: "carregando", baixado: false, itens: itens, totalSacos: totS, totalKg: totK, criadoEm: new Date().toISOString(), por: S.uid || null });
+    await logAcao("Carregamento aberto", cgLabel(num) + " · " + mot + " · " + cgQtTxt(totS, totK) + " · em andamento", { carga: num });
     return num;
   });
-  if(ok){ S.cgMes = data.slice(0, 7); $("#cg-form-card").hidden = true; toast(cgLabel(ok) + " registrado. O estoque foi atualizado."); }
+  if(ok){ S.cgMes = data.slice(0, 7); S.cgEdit = null; $("#cg-form-card").hidden = true; toast(cgLabel(ok) + " salvo como EM ANDAMENTO. Emita a folha em PDF; o estoque só baixa ao finalizar."); }
+}
+async function cgFinalizar(c){
+  if(c.status !== "carregando"){ toast("Este carregamento não está em andamento."); return; }
+  var resumo = c.itens.map(function(i){ return i.produto + " · lote " + i.lote + " · " + (i.cat === "mp" ? fmtKg(i.kg) + " kg" : fmtQ(i.sacos) + " sc"); }).join("\n");
+  var v = await formModal({
+    title: "Finalizar " + cgLabel(c.num),
+    desc: "Motorista " + c.motorista + ". Confira o que foi carregado:\n\n" + resumo + "\n\nTotal: " + cgQtTxt(c.totalSacos, c.totalKg) + ".\n\nAo finalizar, o estoque é baixado e o carregamento NÃO poderá mais ser alterado.",
+    ok: "Finalizar e baixar estoque",
+    fields: [{ key: "data", label: "Data do carregamento", type: "date", value: isoToday() }],
+    validate: function(v){ return v.data ? null : "Informe a data."; }
+  });
+  if(!v) return;
+  var ok = await guard(async function(){
+    var atual = porId(S.cargas, c.id) || c;
+    if(atual.status !== "carregando") throw { code: "ja_finalizado" };
+    /* confere o estoque de agora antes de baixar qualquer coisa */
+    var falta = [];
+    atual.itens.forEach(function(it){
+      var mp = it.cat === "mp", l = porId(mp ? S.lotes : S.pa, mp ? it.loteId : it.paLoteId), q = mp ? it.kg : it.sacos;
+      var ja = S.movs.filter(function(m){ return m.carga === atual.num && m.tipo === "baixa" && m.loteId === (mp ? it.loteId : it.paLoteId); })[0];
+      if(ja) return;
+      if(!l || l.qtd + 0.0005 < q) falta.push(it.produto + " lote " + it.lote + ": precisa " + (mp ? fmtKg(q) + " kg" : fmtQ(q) + " sc") + ", há " + (l ? (mp ? fmtKg(l.qtd) + " kg" : fmtQ(l.qtd) + " sc") : "0"));
+    });
+    if(falta.length){ toast("Estoque insuficiente. Altere o carregamento antes de finalizar. " + falta.join(" | ")); return false; }
+    for(var k = 0; k < atual.itens.length; k++){
+      var it = atual.itens[k], mp = it.cat === "mp", lid = mp ? it.loteId : it.paLoteId;
+      if(S.movs.some(function(m){ return m.carga === atual.num && m.tipo === "baixa" && m.loteId === lid; })) continue;
+      var l = porId(mp ? S.lotes : S.pa, lid), q = mp ? it.kg : it.sacos;
+      await S.db.collection(mp ? "lotes" : "pa").doc(l.id).update({ qtd: r3(Math.max(0, l.qtd - q)) });
+      await addMov({ cat: mp ? "mp" : "pa", tipo: "baixa", loteId: l.id, produto: l.produto, lote: l.lote, qtd: q, unidade: mp ? "kg" : "sc", data: v.data, carga: atual.num, obs: (mp ? "venda de matéria-prima · " : "") + "carregamento " + cgLabel(atual.num) + " · motorista " + atual.motorista });
+    }
+    await S.db.collection("carregamentos").doc(atual.id).update({ status: "ativo", baixado: true, data: v.data, finalizadoEm: new Date().toISOString(), finalizadoPor: S.uid || null });
+    await logAcao("Carregamento finalizado", cgLabel(atual.num) + " · " + atual.motorista + " · " + cgQtTxt(atual.totalSacos, atual.totalKg), { carga: atual.num });
+    return true;
+  });
+  if(ok) toast(cgLabel(c.num) + " finalizado. O estoque foi baixado e o carregamento está salvo, sem alterações possíveis.");
+}
+async function cgCancelarAndamento(c){
+  var go = await confirmar("Cancelar " + cgLabel(c.num), "Este carregamento ainda está em andamento: nada foi baixado do estoque. Ele fica registrado como cancelado.", "Cancelar carregamento");
+  if(!go) return;
+  var ok = await guard(async function(){
+    var atual = porId(S.cargas, c.id) || c; if(atual.status !== "carregando") throw { code: "ja_finalizado" };
+    await S.db.collection("carregamentos").doc(c.id).update({ status: "cancelado", canceladoEm: new Date().toISOString(), canceladoPor: S.uid || null });
+    await logAcao("Carregamento cancelado", cgLabel(c.num) + " · " + c.motorista + " · em andamento", { carga: c.num });
+    return true;
+  });
+  if(ok) toast(cgLabel(c.num) + " cancelado.");
 }
 async function cgCancelar(c){
   var go = await confirmar("Cancelar " + cgLabel(c.num), "Tudo o que foi carregado (" + cgQtTxt(c.totalSacos, c.totalKg) + ") volta para o estoque, nos mesmos lotes. O carregamento fica registrado como cancelado.", "Cancelar carregamento");
@@ -2093,24 +2162,29 @@ function cgQtTxt(sc, kg){ return (sc > 0 ? fmtQ(sc) + " sc · " : "") + fmtKg(kg
 function cgDoMes(mes){ return S.cargas.filter(function(c){ return String(c.data || "").slice(0, 7) === mes; }).sort(function(a, b){ return String(a.data).localeCompare(String(b.data)) || a.num - b.num; }); }
 function cgTotais(lista){
   var m = {}, sc = 0, kg = 0;
-  lista.forEach(function(c){ if(c.status === "cancelado") return; c.itens.forEach(function(i){ var t = m[i.produto] = m[i.produto] || { sc: 0, kg: 0, mp: i.cat === "mp" }; t.sc = r3(t.sc + i.sacos); t.kg = r3(t.kg + i.kg); sc = r3(sc + (i.sacos || 0)); kg = r3(kg + i.kg); }); });
+  lista.forEach(function(c){ if(c.status === "cancelado" || c.status === "carregando") return; c.itens.forEach(function(i){ var t = m[i.produto] = m[i.produto] || { sc: 0, kg: 0, mp: i.cat === "mp" }; t.sc = r3(t.sc + i.sacos); t.kg = r3(t.kg + i.kg); sc = r3(sc + (i.sacos || 0)); kg = r3(kg + i.kg); }); });
   return { prod: m, sc: sc, kg: kg };
 }
 function renderCarregamentos(){
   var mes = cgMes(), inp = $("#cg-mes"); if(inp.value !== mes && document.activeElement !== inp) inp.value = mes;
-  var lista = cgDoMes(mes), tot = cgTotais(lista), ativas = lista.filter(function(c){ return c.status !== "cancelado"; });
+  var lista = cgDoMes(mes), tot = cgTotais(lista), ativas = lista.filter(function(c){ return c.status !== "cancelado" && c.status !== "carregando"; }), andamento = lista.filter(function(c){ return c.status === "carregando"; });
   var nomes = Object.keys(tot.prod).sort(byName);
   $("#cg-resumo-mes").innerHTML = ativas.length ? '<div class="card"><h2 class="t">Total carregado em ' + esc(mesTxt(mes)) + '</h2><div class="tablewrap"><table><thead><tr><th>Produto</th><th class="r">Sacos</th><th class="r">Peso (kg)</th></tr></thead><tbody>'
     + nomes.map(function(n){ return '<tr><td>' + esc(n) + '</td><td class="r">' + (tot.prod[n].mp ? "—" : fmtQ(tot.prod[n].sc)) + '</td><td class="r">' + fmtKg(tot.prod[n].kg) + '</td></tr>'; }).join("")
     + '<tr><td><b>Total (' + ativas.length + (ativas.length === 1 ? " carga" : " cargas") + ')</b></td><td class="r"><b>' + fmtQ(tot.sc) + '</b></td><td class="r"><b>' + fmtKg(tot.kg) + '</b></td></tr></tbody></table></div></div>' : "";
-  $("#cg-lista").innerHTML = lista.slice().reverse().map(function(c){
-    var canc = c.status === "cancelado";
-    return '<div class="prod"><div class="prod-head"><span class="nm">' + cgLabel(c.num) + ' · ' + br(c.data) + ' <span class="meta">motorista ' + esc(c.motorista) + ' · resp. ' + esc(c.responsavel) + (canc ? ' · CANCELADO' : '') + (c.baixado === false ? ' · estoque não baixado por completo, confira' : '') + '</span></span>'
+  var ordenada = lista.slice().reverse().sort(function(x, y){ return (y.status === "carregando" ? 1 : 0) - (x.status === "carregando" ? 1 : 0); });
+  $("#cg-lista").innerHTML = ordenada.map(function(c){
+    var canc = c.status === "cancelado", and = c.status === "carregando";
+    var marca = canc ? ' · CANCELADO' : (and ? ' · <b style="color:var(--orange)">EM CARREGAMENTO — estoque ainda não baixado</b>' : ' · finalizado');
+    var acts = '<button class="btn small" data-act="cg-pdf1" data-id="' + esc(c.id) + '">' + (and ? "Folha de carregamento (PDF)" : "PDF para assinatura") + '</button>';
+    if(and) acts += '<button class="btn small" data-act="cg-editar" data-id="' + esc(c.id) + '">Alterar</button><button class="btn small primary" data-act="cg-finalizar" data-id="' + esc(c.id) + '">Finalizar carregamento</button><button class="btn small danger" data-act="cg-cancelar" data-id="' + esc(c.id) + '">Cancelar</button>';
+    else if(!canc) acts += '<button class="btn small danger" data-act="cg-cancelar-final" data-id="' + esc(c.id) + '">Cancelar carregamento</button>';
+    return '<div class="prod"' + (and ? ' style="border-color:var(--orange)"' : '') + '><div class="prod-head"><span class="nm">' + cgLabel(c.num) + ' · ' + br(c.data) + ' <span class="meta">motorista ' + esc(c.motorista) + ' · resp. ' + esc(c.responsavel) + marca + (c.baixado === false && !and && !canc ? ' · estoque não baixado por completo, confira' : '') + '</span></span>'
       + '<span class="qt">' + cgQtTxt(c.totalSacos, c.totalKg) + '</span></div><div class="lot"><div class="tablewrap"><table><thead><tr><th>Produto</th><th>Lote</th><th class="r">Sacos</th><th class="r">Peso (kg)</th></tr></thead><tbody>'
       + c.itens.map(function(i){ return '<tr><td>' + esc(i.produto) + '</td><td class="mono">' + esc(i.lote) + '</td><td class="r">' + (i.cat === "mp" ? "—" : fmtQ(i.sacos)) + '</td><td class="r">' + fmtKg(i.kg) + '</td></tr>'; }).join("")
       + '</tbody></table></div>' + (c.obs ? '<p class="frm-items">' + esc(c.obs) + '</p>' : '')
-      + ('<div class="lot-acts"><button class="btn small" data-act="cg-pdf1" data-id="' + esc(c.id) + '">PDF para assinatura</button>' + (canc ? '' : '<button class="btn small danger" data-act="cg-cancelar" data-id="' + esc(c.id) + '">Cancelar carregamento</button>') + '</div>') + '</div></div>';
-  }).join("") || '<div class="card"><div class="empty big"><b>Nenhum carregamento em ' + esc(mesTxt(mes)) + '</b>Clique em "Novo carregamento" para lançar a saída de produto acabado.</div></div>';
+      + '<div class="lot-acts">' + acts + '</div></div></div>';
+  }).join("") || '<div class="card"><div class="empty big"><b>Nenhum carregamento em ' + esc(mesTxt(mes)) + '</b>Clique em "Novo carregamento" para montar a folha de carregamento.</div></div>';
 }
 async function gerarPdfCarga(c){
   if(!window.jspdf || !window.jspdf.jsPDF){ toast("A biblioteca de PDF não carregou. Recarregue a página."); return; }
@@ -2140,18 +2214,21 @@ async function gerarPdfCarga(c){
   y += 13;
   if(c.obs){ campo("Observação", c.obs, M, R - M); y += 13; }
   if(c.status === "cancelado"){ doc.setFont("helvetica", "bold"); doc.setFontSize(11); doc.setTextColor(155, 42, 24); txt("CARREGAMENTO CANCELADO", M, y); y += 8; }
+  else if(c.status === "carregando"){ doc.setFont("helvetica", "bold"); doc.setFontSize(9.5); doc.setTextColor(200, 80, 0); txt("EM CARREGAMENTO - conferir os itens durante o carregamento (sujeito a alteração)", M, y); y += 7; }
+  else { doc.setFont("helvetica", "normal"); doc.setFontSize(9); tinta(GRAY); txt("Carregamento finalizado" + (c.finalizadoEm ? " em " + new Date(c.finalizadoEm).toLocaleDateString("pt-BR") : ""), M, y); y += 7; }
   doc.setFillColor(236, 236, 228); doc.rect(M, y, R - M, 6.5, "F"); doc.setFont("helvetica", "bold"); doc.setFontSize(8); tinta(INK);
-  txt("Produto", M + 1.5, y + 4.4); txt("Lote", 108, y + 4.4); txt("Sacos", 160, y + 4.4, { align: "right" }); txt("Peso (kg)", R - 1.5, y + 4.4, { align: "right" }); y += 6.5;
+  txt("Produto", M + 1.5, y + 4.4); txt("Lote", 96, y + 4.4); txt("Sacos", 144, y + 4.4, { align: "right" }); txt("Peso (kg)", 172, y + 4.4, { align: "right" }); txt("Conf.", R - 1.5, y + 4.4, { align: "right" }); y += 6.5;
   c.itens.forEach(function(i){
     if(y + 8 > BOT){ nova(); }
     doc.setFont("helvetica", "normal"); doc.setFontSize(9.5); tinta(INK);
-    txt(doc.splitTextToSize(i.produto, 90)[0], M + 1.5, y + 4.8); txt(String(i.lote), 108, y + 4.8);
-    txt(i.cat === "mp" ? "-" : fmtQ(i.sacos), 160, y + 4.8, { align: "right" }); txt(fmtKg(i.kg), R - 1.5, y + 4.8, { align: "right" });
+    txt(doc.splitTextToSize(i.produto, 78)[0], M + 1.5, y + 4.8); txt(doc.splitTextToSize(String(i.lote), 34)[0], 96, y + 4.8);
+    txt(i.cat === "mp" ? "-" : fmtQ(i.sacos), 144, y + 4.8, { align: "right" }); txt(fmtKg(i.kg), 172, y + 4.8, { align: "right" });
+    doc.setDrawColor(INK[0], INK[1], INK[2]); doc.setLineWidth(0.25); doc.rect(R - 6, y + 1.2, 4.2, 4.2);
     y += 6.8; regua(y);
   });
   y += 2; doc.setFillColor(NAVY[0], NAVY[1], NAVY[2]); doc.rect(M, y, R - M, 9, "F");
   doc.setTextColor(255, 255, 255); doc.setFont("helvetica", "bold"); doc.setFontSize(11);
-  txt("TOTAL", M + 2, y + 6.2); txt(c.totalSacos > 0 ? fmtQ(c.totalSacos) + " sc" : "", 160, y + 6.2, { align: "right" }); txt(fmtKg(c.totalKg) + " kg", R - 2, y + 6.2, { align: "right" });
+  txt("TOTAL", M + 2, y + 6.2); txt(c.totalSacos > 0 ? fmtQ(c.totalSacos) + " sc" : "", 144, y + 6.2, { align: "right" }); txt(fmtKg(c.totalKg) + " kg", 172, y + 6.2, { align: "right" });
   y += 9;
   var ys = y + 40;
   if(ys + 28 > 280){ nova(); ys = 60; }
@@ -2172,8 +2249,8 @@ async function gerarPdfCarga(c){
 }
 async function gerarPdfCargas(mes){
   if(!window.jspdf || !window.jspdf.jsPDF){ toast("A biblioteca de PDF não carregou. Recarregue a página."); return; }
-  var lista = cgDoMes(mes), ativas = lista.filter(function(c){ return c.status !== "cancelado"; }), canc = lista.filter(function(c){ return c.status === "cancelado"; });
-  if(!ativas.length){ toast("Não há carregamentos em " + mesTxt(mes) + "."); return; }
+  var lista = cgDoMes(mes), ativas = lista.filter(function(c){ return c.status !== "cancelado" && c.status !== "carregando"; }), canc = lista.filter(function(c){ return c.status === "cancelado"; }), andam = lista.filter(function(c){ return c.status === "carregando"; });
+  if(!ativas.length){ toast("Não há carregamentos finalizados em " + mesTxt(mes) + "."); return; }
   var tot = cgTotais(lista), nomes = Object.keys(tot.prod).sort(byName);
   var doc = new window.jspdf.jsPDF({ unit: "mm", format: "a4" });
   var M = 14, W = 210, R = W - M, BOT = 276, y = 0;
@@ -2238,6 +2315,11 @@ async function gerarPdfCargas(mes){
   for(var p = 1; p <= n; p++){
     doc.setPage(p); doc.setFont("helvetica", "normal"); doc.setFontSize(8); tinta(GRAY);
     txt("Carregamentos de " + mesTxt(mes) + " | emitido em " + emit + (S.meuNome ? " por " + S.meuNome : ""), M, 289); txt("Página " + p + " de " + n, R, 289, { align: "right" });
+  }
+  if(andam.length){
+    if(y + 10 > BOT) nova();
+    doc.setFont("helvetica", "italic"); doc.setFontSize(8); tinta(GRAY);
+    txt("Em andamento, ainda sem baixa de estoque (não entram nos totais): " + andam.map(function(c){ return cgLabel(c.num); }).join(", "), M, y + 4); y += 6;
   }
   var salvo = await baixar("carregamentos-" + mes + ".pdf", doc.output("arraybuffer"));
   if(salvo) toast("Relatório de " + mesTxt(mes) + " salvo.");
@@ -2525,7 +2607,7 @@ document.addEventListener("click", function(e){
       break;
     }
     case "cg-novo": cgAbrir(); break;
-    case "cg-fechar": $("#cg-form-card").hidden = true; break;
+    case "cg-fechar": S.cgEdit = null; $("#cg-form-card").hidden = true; break;
     case "inv-novo": invNovoForm(); break;
     case "inv-form-fechar": $("#inv-form").innerHTML = ""; break;
     case "inv-criar": invCriar(); break;
@@ -2539,7 +2621,10 @@ document.addEventListener("click", function(e){
     case "cg-add": { $("#cg-itens").insertAdjacentHTML("beforeend", cgRowHtml()); break; }
     case "cg-rm": { var rw = b.closest(".cg-row"); if($$("#cg-itens .cg-row").length > 1) rw.remove(); else { rw.outerHTML = cgRowHtml(); } cgResumo(); break; }
     case "cg-salvar": cgSalvar(); break;
-    case "cg-cancelar": { var cx = porId(S.cargas, id); if(cx) cgCancelar(cx); break; }
+    case "cg-cancelar": { var cx = porId(S.cargas, id); if(cx) cgCancelarAndamento(cx); break; }
+    case "cg-cancelar-final": { var cy = porId(S.cargas, id); if(cy) cgCancelar(cy); break; }
+    case "cg-editar": { var ce = porId(S.cargas, id); if(ce) cgEditar(ce); break; }
+    case "cg-finalizar": { var cf = porId(S.cargas, id); if(cf) cgFinalizar(cf); break; }
     case "cg-pdf": gerarPdfCargas(cgMes()); break;
     case "cg-pdf1": { var cp = porId(S.cargas, id); if(cp) gerarPdfCarga(cp); break; }
     case "f-nova": fAbrir(null); break;
