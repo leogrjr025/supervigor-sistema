@@ -2175,11 +2175,11 @@ function renderCarregamentos(){
   var ordenada = lista.slice().reverse().sort(function(x, y){ return (y.status === "carregando" ? 1 : 0) - (x.status === "carregando" ? 1 : 0); });
   $("#cg-lista").innerHTML = ordenada.map(function(c){
     var canc = c.status === "cancelado", and = c.status === "carregando";
-    var marca = canc ? ' · CANCELADO' : (and ? ' · <b style="color:var(--orange)">EM CARREGAMENTO — estoque ainda não baixado</b>' : ' · finalizado');
+    var marca = canc ? ' · <b style="color:var(--red);letter-spacing:.04em">CANCELADO</b>' : (and ? ' · <b style="color:var(--orange)">EM CARREGAMENTO — estoque ainda não baixado</b>' : ' · finalizado');
     var acts = '<button class="btn small" data-act="cg-pdf1" data-id="' + esc(c.id) + '">' + (and ? "Folha de carregamento (PDF)" : "PDF para assinatura") + '</button>';
     if(and) acts += '<button class="btn small" data-act="cg-editar" data-id="' + esc(c.id) + '">Alterar</button><button class="btn small primary" data-act="cg-finalizar" data-id="' + esc(c.id) + '">Finalizar carregamento</button><button class="btn small danger" data-act="cg-cancelar" data-id="' + esc(c.id) + '">Cancelar</button>';
     else if(!canc) acts += '<button class="btn small danger" data-act="cg-cancelar-final" data-id="' + esc(c.id) + '">Cancelar carregamento</button>';
-    return '<div class="prod"' + (and ? ' style="border-color:var(--orange)"' : '') + '><div class="prod-head"><span class="nm">' + cgLabel(c.num) + ' · ' + br(c.data) + ' <span class="meta">motorista ' + esc(c.motorista) + ' · resp. ' + esc(c.responsavel) + marca + (c.baixado === false && !and && !canc ? ' · estoque não baixado por completo, confira' : '') + '</span></span>'
+    return '<div class="prod"' + (and ? ' style="border-color:var(--orange)"' : (canc ? ' style="border:2px solid var(--red)"' : '')) + '><div class="prod-head"><span class="nm">' + cgLabel(c.num) + ' · ' + br(c.data) + ' <span class="meta">motorista ' + esc(c.motorista) + ' · resp. ' + esc(c.responsavel) + marca + (c.baixado === false && !and && !canc ? ' · estoque não baixado por completo, confira' : '') + '</span></span>'
       + '<span class="qt">' + cgQtTxt(c.totalSacos, c.totalKg) + '</span></div><div class="lot"><div class="tablewrap"><table><thead><tr><th>Produto</th><th>Lote</th><th class="r">Sacos</th><th class="r">Peso (kg)</th></tr></thead><tbody>'
       + c.itens.map(function(i){ return '<tr><td>' + esc(i.produto) + '</td><td class="mono">' + esc(i.lote) + '</td><td class="r">' + (i.cat === "mp" ? "—" : fmtQ(i.sacos)) + '</td><td class="r">' + fmtKg(i.kg) + '</td></tr>'; }).join("")
       + '</tbody></table></div>' + (c.obs ? '<p class="frm-items">' + esc(c.obs) + '</p>' : '')
