@@ -309,7 +309,7 @@ td.sub{color:var(--ink-2)}
   var css = document.createElement("style");
   css.textContent =
     "#svlog{position:fixed;inset:0;z-index:99999;background:#14231a;display:flex;align-items:center;justify-content:center;padding:16px;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}" +
-    "#svlog .bx{background:#fff;color:#1b2a21;border-radius:14px;padding:28px 26px;width:100%;max-width:380px;box-shadow:0 20px 60px rgba(0,0,0,.4)}" +
+    "#svlog .bx{max-height:92vh;overflow-y:auto;background:#fff;color:#1b2a21;border-radius:14px;padding:28px 26px;width:100%;max-width:380px;box-shadow:0 20px 60px rgba(0,0,0,.4)}" +
     "#svlog h1{margin:0 0 4px;font-size:20px}#svlog p{margin:0 0 16px;color:#5b6b61;font-size:13px}" +
     "#svlog label{display:block;font-size:12px;font-weight:600;margin:10px 0 4px}" +
     "#svlog input,#svlog select{width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid #c9d3cc;border-radius:8px;font-size:15px}" +
@@ -317,7 +317,7 @@ td.sub{color:var(--ink-2)}
     "#svlog .er{color:#b3261e;font-size:13px;margin-top:10px;min-height:16px}" +
     "#svlog button.sc{margin:6px 6px 0 0;padding:7px 10px;border:1px solid #c9d3cc;background:#f5f8f6;border-radius:7px;cursor:pointer;font-size:13px}" +
     "#svlog table{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px}#svlog td,#svlog th{padding:6px 4px;border-bottom:1px solid #e3e9e5;text-align:left}" +
-    "#svuser{cursor:pointer}body.role-operador [data-act='cg-cancelar-final'],body.role-operador [data-act$='-excluir'],body.role-operador [data-act$='-ajuste'],body.role-operador [data-act^='f-'],body.role-operador [data-act^='pc-']{display:none!important}";
+    "#svuser{cursor:pointer}.perm-off{display:none!important}#svlog label.pm{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:400;margin:2px 0;padding:5px 2px;cursor:pointer;line-height:1.3}#svlog label.pm input{width:18px;height:18px;margin:0;flex:none;accent-color:#1f6b3a}#svlog h2.pg{font-size:15px;margin:16px 0 4px}";
   document.head.appendChild(css);
 
   var ov = null;
@@ -352,15 +352,26 @@ td.sub{color:var(--ink-2)}
     document.body.classList.remove("role-admin", "role-operador"); document.body.classList.add("role-" + u.role);
     abreSSE(); montaChip();
     if(primeira) resolveLogin();
+    try{ document.dispatchEvent(new Event("svperms")); }catch(e){}
   }
+  window.svPode = function(k){ return !!ME && (ME.role === "admin" || !!(ME.perms && ME.perms[k])); };
+  /* confere de tempos em tempos se o administrador mudou as permissões desta pessoa */
+  function revalida(){
+    if(!ME) return;
+    api("GET", "/api/me").then(function(u){
+      if(JSON.stringify([u.perms, u.role, u.cargo, u.name]) !== JSON.stringify([ME.perms, ME.role, ME.cargo, ME.name])) entrou(u);
+    }).catch(function(){});
+  }
+  setInterval(revalida, 45000);
+  document.addEventListener("visibilitychange", function(){ if(!document.hidden) revalida(); });
   function montaChip(){
     var alvo = document.querySelector(".ph-r"); if(!alvo) return;
     var c = document.getElementById("svuser");
     if(!c){ c = document.createElement("span"); c.id = "svuser"; c.className = "chip"; alvo.insertBefore(c, alvo.firstChild); c.onclick = menu; }
-    c.textContent = ME.name + " · " + (ME.role === "admin" ? "Administrador" : "Operador");
+    c.textContent = ME.name + " · " + (ME.cargo || (ME.role === "admin" ? "Administrador" : "Operador"));
   }
   function menu(){
-    modal('<h1>' + esc(ME.name) + '</h1><p>' + (ME.role === "admin" ? "Administrador" : "Operador") + ' · usuário: ' + esc(ME.username) + '</p>' +
+    modal('<h1>' + esc(ME.name) + '</h1><p>' + esc(ME.cargo || (ME.role === "admin" ? "Administrador" : "Operador")) + ' · usuário: ' + esc(ME.username) + '</p>' +
       '<button class="sc" id="m-senha">Trocar minha senha</button>' +
       (ME.role === "admin" ? '<button class="sc" id="m-users">Usuários</button><button class="sc" id="m-imp">Importar dados do sistema antigo</button>' : "") +
       '<button class="sc" id="m-sair">Sair</button><button class="sc" id="m-x">Fechar</button><div class="er" id="me"></div>');
@@ -374,20 +385,43 @@ td.sub{color:var(--ink-2)}
     $$("#vv").onclick = menu;
     $$("#ok").onclick = function(){ api("POST", "/api/me/senha", { atual: $$("#a").value, nova: $$("#n").value }).then(function(){ $$("#e").style.color = "#1f6b3a"; $$("#e").textContent = "Senha alterada."; }).catch(function(e){ $$("#e").textContent = e.msg || "Erro."; }); };
   }
+  var CATP = null;
+  function catalogo(){ return CATP ? Promise.resolve(CATP) : api("GET", "/api/permissoes").then(function(c){ CATP = c; return c; }); }
   function usuarios(){
-    api("GET", "/api/usuarios").then(function(us){
-      var h = '<h1>Usuários</h1><table><tr><th>Nome</th><th>Usuário</th><th>Perfil</th><th></th></tr>' + us.map(function(u){
-        return '<tr><td>' + esc(u.name) + (u.active ? "" : " (desativado)") + '</td><td>' + esc(u.username) + '</td><td>' + (u.role === "admin" ? "Admin" : "Operador") + '</td><td>' +
-          '<button class="sc" data-pw="' + u.id + '">Nova senha</button>' + (u.id !== ME.id ? '<button class="sc" data-tg="' + u.id + '" data-a="' + (u.active ? 1 : 0) + '">' + (u.active ? "Desativar" : "Reativar") + '</button><button class="sc" data-rl="' + u.id + '" data-r="' + u.role + '">Virar ' + (u.role === "admin" ? "operador" : "admin") + '</button>' : "") + '</td></tr>'; }).join("") + '</table>' +
-        '<h1 style="font-size:16px;margin-top:18px">Novo usuário</h1><label>Nome</label><input id="nn"><label>Usuário</label><input id="nu" autocapitalize="none"><label>Senha inicial (mínimo 8)</label><input id="np" type="text"><label>Perfil</label><select id="nr"><option value="operador">Operador</option><option value="admin">Administrador</option></select>' +
+    Promise.all([api("GET", "/api/usuarios"), catalogo()]).then(function(r){
+      var us = r[0], cat = r[1];
+      var h = '<h1>Usuários</h1><table><tr><th>Nome</th><th>Usuário</th><th>Cargo</th><th></th></tr>' + us.map(function(u){
+        return '<tr><td>' + esc(u.name) + (u.active ? "" : " (desativado)") + '</td><td>' + esc(u.username) + '</td><td>' + esc(u.cargo || (u.role === "admin" ? "Administrador" : "Operador")) + '</td><td>' +
+          (u.role === "admin" ? "" : '<button class="sc" data-pm="' + u.id + '">Permissões</button>') +
+          '<button class="sc" data-pw="' + u.id + '">Nova senha</button>' + (u.id !== ME.id ? '<button class="sc" data-tg="' + u.id + '" data-a="' + (u.active ? 1 : 0) + '">' + (u.active ? "Desativar" : "Reativar") + '</button><button class="sc" data-rl="' + u.id + '" data-r="' + u.role + '">Virar ' + (u.role === "admin" ? "operador" : "administrador") + '</button>' : "") + '</td></tr>'; }).join("") + '</table>' +
+        '<h1 style="font-size:16px;margin-top:18px">Novo usuário</h1><label>Nome</label><input id="nn"><label>Usuário (para entrar)</label><input id="nu" autocapitalize="none"><label>Senha inicial (mínimo 8)</label><input id="np" type="text"><label>Cargo (texto livre, opcional)</label><input id="nc" placeholder="ex.: Expedição, Sócio">' +
+        '<label>Modelo de permissões (depois você ajusta em Permissões)</label><select id="npr">' + Object.keys(cat.presets).map(function(k){ return '<option value="' + k + '">' + esc(cat.presets[k].nome) + '</option>'; }).join("") + '</select>' +
         '<button class="pr" id="nok">Criar usuário</button><button class="sc" id="vv">Voltar</button><div class="er" id="e"></div>';
       modal(h, true);
       $$("#vv").onclick = menu;
-      $$("#nok").onclick = function(){ api("POST", "/api/usuarios", { name: $$("#nn").value, username: $$("#nu").value, password: $$("#np").value, role: $$("#nr").value }).then(usuarios).catch(function(e){ $$("#e").textContent = e.msg || "Erro."; }); };
+      $$("#nok").onclick = function(){ api("POST", "/api/usuarios", { name: $$("#nn").value, username: $$("#nu").value, password: $$("#np").value, role: "operador", cargo: $$("#nc").value, perms: cat.presets[$$("#npr").value].perms }).then(usuarios).catch(function(e){ $$("#e").textContent = e.msg || "Erro."; }); };
       ov.querySelectorAll("[data-tg]").forEach(function(b){ b.onclick = function(){ api("PATCH", "/api/usuarios/" + b.dataset.tg, { active: b.dataset.a !== "1" }).then(usuarios).catch(function(e){ $$("#e").textContent = e.msg || "Erro."; }); }; });
       ov.querySelectorAll("[data-rl]").forEach(function(b){ b.onclick = function(){ api("PATCH", "/api/usuarios/" + b.dataset.rl, { role: b.dataset.r === "admin" ? "operador" : "admin" }).then(usuarios).catch(function(e){ $$("#e").textContent = e.msg || "Erro."; }); }; });
       ov.querySelectorAll("[data-pw]").forEach(function(b){ b.onclick = function(){ novaSenhaDe(b.dataset.pw); }; });
+      ov.querySelectorAll("[data-pm]").forEach(function(b){ b.onclick = function(){ permissoes(us.filter(function(u){ return u.id === b.dataset.pm; })[0], cat); }; });
     });
+  }
+  function permissoes(u, cat){
+    var h = '<h1>Permissões de ' + esc(u.name) + '</h1><p>Marque o que esta pessoa pode ver e fazer. Quem não tem a permissão não vê o botão, e o servidor também recusa a gravação. As mudanças valem em até 1 minuto, sem precisar sair.</p>' +
+      '<label>Cargo (aparece ao lado do nome)</label><input id="pc" value="' + esc(u.cargo || "") + '" placeholder="ex.: Expedição, Sócio">' +
+      '<label>Aplicar um modelo (troca todas as marcações abaixo)</label><select id="pp"><option value="">— escolher —</option>' + Object.keys(cat.presets).map(function(k){ return '<option value="' + k + '">' + esc(cat.presets[k].nome) + '</option>'; }).join("") + '</select>' +
+      cat.catalogo.map(function(g){
+        return '<h1 style="font-size:15px;margin:16px 0 4px">' + esc(g.titulo) + '</h1>' + g.itens.map(function(it){
+          return '<label class="pm"><input type="checkbox" data-k="' + it[0] + '"' + (u.perms[it[0]] ? " checked" : "") + '><span>' + esc(it[1]) + '</span></label>'; }).join("");
+      }).join("") +
+      '<button class="pr" id="ps">Salvar permissões</button><button class="sc" id="vv">Voltar</button><div class="er" id="e"></div>';
+    modal(h, true);
+    $$("#vv").onclick = usuarios;
+    $$("#pp").onchange = function(){ var p = cat.presets[this.value]; if(!p) return; ov.querySelectorAll("input[data-k]").forEach(function(c){ c.checked = !!p.perms[c.dataset.k]; }); };
+    $$("#ps").onclick = function(){
+      var perms = {}; ov.querySelectorAll("input[data-k]").forEach(function(c){ perms[c.dataset.k] = c.checked; });
+      api("PATCH", "/api/usuarios/" + u.id, { perms: perms, cargo: $$("#pc").value }).then(function(){ $$("#e").style.color = "#1f6b3a"; $$("#e").textContent = "Permissões salvas."; u.perms = perms; u.cargo = $$("#pc").value; }).catch(function(e){ $$("#e").style.color = ""; $$("#e").textContent = e.msg || "Erro."; });
+    };
   }
   function novaSenhaDe(id){
     modal('<h1>Nova senha</h1><label>Nova senha (mínimo 8)</label><input id="n" type="text"><button class="pr" id="ok">Salvar</button><button class="sc" id="vv">Voltar</button><div class="er" id="e"></div>');
@@ -1231,12 +1265,14 @@ var PAGINAS = {
 };
 function irPara(v){
   if(VIEWS.indexOf(v) < 0) v = "painel";
+  if(window.svPode && !window.svPode("v_" + v)){ var alt = null; for(var i = 0; i < VIEWS.length; i++){ if(window.svPode("v_" + VIEWS[i])){ alt = VIEWS[i]; break; } } if(alt) v = alt; }
   S.view = v;
   VIEWS.forEach(function(x){ $("#v-" + x).hidden = (x !== v); });
   var pt = PAGINAS[v] || PAGINAS.painel; $("#pg-title").textContent = pt[0]; $("#pg-sub").textContent = pt[1]; document.title = pt[0] + " | SUPER VIGOR";
   $$("nav.tabs a").forEach(function(a){
     if(a.dataset.v === v) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
   });
+  if(typeof aplicaPerms === "function") aplicaPerms();
 }
 function navegar(v){
   if(location.hash.slice(1) === v) irPara(v); else location.hash = v;
@@ -2582,6 +2618,51 @@ function csvEstoque(list, kind){
 
 /* ========== eventos ========== */
 function porId(list, id){ return list.filter(function(x){ return x.id === id; })[0] || null; }
+/* ========== permissões (por pessoa) ========== */
+var ACT_PERM = {
+  "ord-nova":"p_criar","ord-concluir":"p_concluir","ord-cancelar":"p_cancelar","ord-excluir":"p_excluir",
+  "cg-novo":"c_criar","cg-add":"c_criar","cg-rm":"c_criar","cg-salvar":"c_criar","cg-editar":"c_criar","cg-finalizar":"c_finalizar",
+  "cg-cancelar":"c_cancelar","cg-cancelar-final":"c_cancelar_final",
+  "inv-novo":"i_contar","inv-criar":"i_contar","inv-salvar":"i_contar","inv-concluir-ajuste":"i_concluir","inv-cancelar-ajuste":"i_concluir",
+  "mp-nova":"e_lancar","mp-baixa":"mp_baixa","mp-ajuste":"mp_ajuste","mp-excluir":"mp_excluir",
+  "pa-nova":"pa_entrada","pa-baixa":"pa_baixa","pa-ajuste":"pa_ajuste","pa-excluir":"pa_excluir",
+  "pc-editar":"pa_cadastro","pc-inativar":"pa_cadastro","pc-reativar":"pa_cadastro",
+  "c-inativar":"mps_editar","c-reativar":"mps_editar",
+  "f-nova":"f_editar","f-editar":"f_editar","f-excluir":"f_editar","f-salvar":"f_editar","f-add":"f_editar","f-addpremix":"f_editar","f-rm":"f_editar","f-up":"f_editar","f-down":"f_editar"
+};
+var VIEW_PERM = {}; VIEWS.forEach(function(v){ VIEW_PERM[v] = "v_" + v; });
+var CARD_PERM = { "#ord-form-card":"p_criar", "#c-form":"mps_editar", "#e-form":"e_lancar", "#pc-form":"pa_cadastro" };
+function pode(k){ return !k || !window.svPode || window.svPode(k); }
+function viewOk(v){ return pode(VIEW_PERM[v]); }
+function primeiraView(){ for(var i = 0; i < VIEWS.length; i++) if(viewOk(VIEWS[i])) return VIEWS[i]; return null; }
+function aplicaPerms(){
+  var css = "", k;
+  for(var a in ACT_PERM){ if(!pode(ACT_PERM[a])) css += "[data-act='" + a + "']{display:none!important}"; }
+  VIEWS.forEach(function(v){ if(!viewOk(v)) css += "nav.tabs a[data-v='" + v + "'],[data-act='goto'][data-v='" + v + "']{display:none!important}"; });
+  for(var s in CARD_PERM){ if(!pode(CARD_PERM[s])){ css += s + "{display:none!important}"; if(s !== "#ord-form-card" ) css += s + ",#v-cadastro .card:has(" + s + "),#v-entrada .card:has(" + s + "),#v-produto .card:has(" + s + "){display:none!important}"; } }
+  var st = document.getElementById("perm-css");
+  if(!st){ st = document.createElement("style"); st.id = "perm-css"; document.head.appendChild(st); }
+  st.textContent = css;
+  /* títulos de grupo do menu sem nenhuma aba visível */
+  var grp = null, tem = false;
+  $$("nav.tabs").forEach(function(nav){
+    Array.prototype.slice.call(nav.children).forEach(function(el){
+      if(el.tagName === "P"){ if(grp) grp.hidden = !tem; grp = el; tem = false; }
+      else if(el.tagName === "A" && viewOk(el.dataset.v)) tem = true;
+    });
+    if(grp) grp.hidden = !tem;
+  });
+  if(S.view && !viewOk(S.view)){ var pv = primeiraView(); if(pv) irPara(pv); }
+}
+document.addEventListener("svperms", aplicaPerms);
+/* bloqueio de fato (mesmo se alguém reexibir um botão): captura o clique antes do tratador principal */
+document.addEventListener("click", function(e){
+  var b = e.target.closest && e.target.closest("[data-act]"); if(!b) return;
+  var k = ACT_PERM[b.dataset.act];
+  if(k && !pode(k)){ e.stopImmediatePropagation(); e.preventDefault(); toast("Você não tem permissão para isso. Fale com o administrador."); }
+}, true);
+function semPerm(k){ if(pode(k)) return false; toast("Você não tem permissão para isso. Fale com o administrador."); return true; }
+
 document.addEventListener("click", function(e){
   var b = e.target.closest("[data-act]"); if(!b) return;
   var act = b.dataset.act, id = b.dataset.id;
@@ -2672,6 +2753,7 @@ async function pcEditar(x){
   if(ok) toast("Produto " + nome + " salvo.");
 }
 $("#pc-form").addEventListener("submit", async function(e){
+  if(semPerm("pa_cadastro")){ e.preventDefault(); return; }
   e.preventDefault();
   var nome = $("#pc-nome").value.trim(), cod = lerCodigo($("#pc-cod").value), err = validaProduto(nome, cod, $("#pc-peso").value, null);
   if(err){ toast(err); return; }
@@ -2692,6 +2774,7 @@ document.addEventListener("change", function(e){
   var n = parseNum(t.value); if(!isNaN(n) && n >= 0) t.value = kgIn(n);
 });
 $("#c-form").addEventListener("submit", async function(e){
+  if(semPerm("mps_editar")){ e.preventDefault(); return; }
   e.preventDefault();
   var nomes = $("#c-nome").value.split(/\r?\n/).map(function(s){ return s.trim(); }).filter(Boolean);
   if(!nomes.length){ toast("Digite o nome da matéria-prima."); return; }
@@ -2710,6 +2793,7 @@ $("#c-form").addEventListener("submit", async function(e){
   if(ok){ $("#c-nome").value = ""; toast(novos.length + (novos.length === 1 ? " matéria-prima cadastrada." : " matérias-primas cadastradas.") + (dups.length ? " Já existiam: " + dups.join(", ") + "." : "")); }
 });
 $("#e-form").addEventListener("submit", async function(e){
+  if(semPerm("e_lancar")){ e.preventDefault(); return; }
   e.preventDefault();
   var produto = $("#e-mp").value, lote = $("#e-lote").value.trim(), qtd = parseNum($("#e-qtd").value), fab = $("#e-fab").value, val = $("#e-val").value;
   if(!produto){ toast(catNomes().length ? "Escolha a matéria-prima." : "Cadastre a matéria-prima na aba Cadastro de MP primeiro."); return; }
@@ -2739,8 +2823,8 @@ $("#e-form").addEventListener("submit", async function(e){
   });
   if(ok){ $("#e-form").reset(); toast("Entrada do lote " + lote + " registrada."); $("#e-mp").focus(); }
 });
-$("#ord-form").addEventListener("submit", function(e){ e.preventDefault(); criarOrdem(true); });
-$("#o-criar").addEventListener("click", function(){ criarOrdem(false); });
+$("#ord-form").addEventListener("submit", function(e){ e.preventDefault(); if(semPerm("p_criar")) return; criarOrdem(true); });
+$("#o-criar").addEventListener("click", function(){ if(semPerm("p_criar")) return; criarOrdem(false); });
 $("#o-cancel").addEventListener("click", function(){ $("#ord-form-card").hidden = true; });
 $("#o-prod").addEventListener("change", function(){ ajustaSugestoes(); sugereBatidas(); updateOrdPreview(); });
 $("#o-qtd").addEventListener("input", function(){ sugereBatidas(); updateOrdPreview(); });

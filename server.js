@@ -16,22 +16,64 @@ CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, username TEXT UNIQUE NOT N
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires INTEGER NOT NULL);
 `);
 
+try { db.exec("ALTER TABLE users ADD COLUMN perms TEXT"); } catch (e) {}
+try { db.exec("ALTER TABLE users ADD COLUMN cargo TEXT"); } catch (e) {}
 /* ---- permissões ---- */
 const COLS = ["inventarios", "lotes", "mov", "pa", "pacat", "formulas", "ordens", "mps", "log", "carregamentos"];
 const IMUTAVEIS = ["mov", "log"];                 // só criar, nunca alterar/apagar
-const SO_ADMIN_ESCREVE = ["formulas", "pacat"];    // catálogo/fórmulas: só administrador
 const ROLES = ["admin", "operador"];
+
+/* ---- permissões por usuário ---- */
+const CATALOGO = [
+  { titulo: "Abas que a pessoa pode ver", itens: [
+    ["v_painel", "Painel"], ["v_producao", "Produção"], ["v_carregamentos", "Carregamentos"], ["v_inventario", "Inventário"],
+    ["v_mp", "Estoque de MP"], ["v_produto", "Produto acabado"], ["v_entrada", "Entrada de lotes"], ["v_cadastro", "Cadastro de MP"],
+    ["v_formulas", "Fórmulas"], ["v_historico", "Histórico"] ] },
+  { titulo: "Produção", itens: [
+    ["p_criar", "Criar ordem de produção"], ["p_concluir", "Concluir produção (dá baixa nas MP e entrada no estoque)"],
+    ["p_cancelar", "Cancelar ordem"], ["p_excluir", "Excluir ordem"] ] },
+  { titulo: "Carregamentos", itens: [
+    ["c_criar", "Montar e alterar carregamento em andamento (emitir folha)"], ["c_finalizar", "Finalizar carregamento (baixa o estoque)"],
+    ["c_cancelar", "Cancelar carregamento em andamento"], ["c_cancelar_final", "Cancelar carregamento já finalizado (devolve ao estoque)"] ] },
+  { titulo: "Inventário", itens: [
+    ["i_contar", "Criar inventário, contar e salvar"], ["i_concluir", "Concluir inventário (pode ajustar o estoque) ou cancelar"] ] },
+  { titulo: "Estoque de matéria-prima", itens: [
+    ["e_lancar", "Lançar entrada de lotes"], ["mp_baixa", "Dar baixa manual em lote"], ["mp_ajuste", "Ajustar saldo de lote"], ["mp_excluir", "Excluir lote"] ] },
+  { titulo: "Produto acabado", itens: [
+    ["pa_entrada", "Lançar lote de produto acabado"], ["pa_baixa", "Dar baixa manual em lote"], ["pa_ajuste", "Ajustar saldo de lote"], ["pa_excluir", "Excluir lote"],
+    ["pa_cadastro", "Cadastrar, editar e inativar produtos"] ] },
+  { titulo: "Cadastros", itens: [
+    ["mps_editar", "Cadastrar e inativar matérias-primas"], ["f_editar", "Criar, editar e excluir fórmulas"] ] }
+];
+const TODAS = []; CATALOGO.forEach((g) => g.itens.forEach((i) => TODAS.push(i[0])));
+function mk(lista) { const o = {}; TODAS.forEach((k) => (o[k] = lista === "*" || lista.includes(k))); return o; }
+const VIEWS = TODAS.filter((k) => k.startsWith("v_"));
+const PRESETS = {
+  operador: { nome: "Operador (padrão)", perms: mk([...VIEWS, "p_criar", "p_concluir", "p_cancelar", "c_criar", "c_finalizar", "c_cancelar", "i_contar", "e_lancar", "mp_baixa", "pa_entrada", "pa_baixa", "mps_editar"]) },
+  socio: { nome: "Sócio (tudo, menos administrar usuários)", perms: mk("*") },
+  expedicao: { nome: "Expedição (só a aba Carregamentos: monta a folha e cancela o que está em andamento)", perms: mk(["v_carregamentos", "c_criar", "c_cancelar"]) },
+  consulta: { nome: "Somente consulta", perms: mk(VIEWS) },
+  nenhuma: { nome: "Nenhuma permissão", perms: mk([]) },
+};
+function permsEfetivas(u) {
+  if (u.role === "admin") return mk("*");
+  let p = null; try { p = u.perms ? JSON.parse(u.perms) : null; } catch (e) {}
+  if (!p) return Object.assign({}, PRESETS.operador.perms);
+  const o = {}; TODAS.forEach((k) => (o[k] = p[k] === true)); return o;
+}
+function limpaPerms(p) { const o = {}; TODAS.forEach((k) => (o[k] = !!(p && p[k] === true))); return o; }
+function userOut(u) { return { id: u.id, username: u.username, name: u.name, role: u.role, cargo: u.cargo || "", perms: permsEfetivas(u) }; }
 
 function hashPw(pw, salt) { return crypto.scryptSync(pw, salt, 64).toString("hex"); }
 function checkPw(pw, u) {
   const a = Buffer.from(hashPw(pw, u.salt), "hex"), b = Buffer.from(u.hash, "hex");
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
-function newUser(username, name, role, pw) {
+function newUser(username, name, role, pw, perms, cargo) {
   const salt = crypto.randomBytes(16).toString("hex");
   const id = "u_" + crypto.randomBytes(9).toString("base64url");
-  db.prepare("INSERT INTO users(id,username,name,role,salt,hash,active,created_at) VALUES(?,?,?,?,?,?,1,?)")
-    .run(id, username.toLowerCase().trim(), name.trim(), role, salt, hashPw(pw, salt), new Date().toISOString());
+  db.prepare("INSERT INTO users(id,username,name,role,salt,hash,active,created_at,perms,cargo) VALUES(?,?,?,?,?,?,1,?,?,?)")
+    .run(id, username.toLowerCase().trim(), name.trim(), role, salt, hashPw(pw, salt), new Date().toISOString(), perms ? JSON.stringify(limpaPerms(perms)) : null, cargo ? String(cargo).trim().slice(0, 60) : null);
   return id;
 }
 function validaSenha(p) { return typeof p === "string" && p.length >= 8 && p.length <= 200; }
@@ -73,9 +115,26 @@ function auth(req, res, next) {
   const t = cookies(req).sv_sid;
   if (t) {
     const s = db.prepare("SELECT s.user_id,s.expires,u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=?").get(t);
-    if (s && s.expires > Date.now() && s.active) { req.user = { id: s.id, username: s.username, name: s.name, role: s.role }; req.token = t; return next(); }
+    if (s && s.expires > Date.now() && s.active) { req.user = userOut(s); req.token = t; return next(); }
   }
   res.status(401).json({ error: "nao_autenticado" });
+}
+const REGRAS = {
+  ordens: { w: ["p_criar", "p_concluir", "p_cancelar"], d: ["p_excluir"] },
+  carregamentos: { w: ["c_criar", "c_finalizar", "c_cancelar", "c_cancelar_final"], d: [] },
+  inventarios: { w: ["i_contar", "i_concluir"], d: [] },
+  formulas: { w: ["f_editar"], d: ["f_editar"] },
+  pacat: { w: ["pa_cadastro"], d: [] },
+  mps: { w: ["mps_editar", "e_lancar", "p_concluir"], d: [] },
+  lotes: { w: ["e_lancar", "mp_baixa", "mp_ajuste", "p_concluir", "c_finalizar", "c_cancelar_final", "i_concluir"], d: ["mp_excluir"] },
+  pa: { w: ["pa_entrada", "pa_baixa", "pa_ajuste", "p_concluir", "c_finalizar", "c_cancelar_final", "i_concluir", "pa_cadastro"], d: ["pa_excluir"] },
+  mov: { w: TODAS.filter((k) => !k.startsWith("v_")), d: [] },
+  log: { w: TODAS.filter((k) => !k.startsWith("v_")), d: [] },
+};
+function pode(user, col, op) {
+  if (user.role === "admin") return true;
+  const r = REGRAS[col]; if (!r) return false;
+  return (op === "delete" ? r.d : r.w).some((k) => user.perms && user.perms[k]);
 }
 const soAdmin = (req, res, next) => (req.user.role === "admin" ? next() : res.status(403).json({ error: "sem_permissao" }));
 
@@ -108,7 +167,7 @@ app.post("/api/login", (req, res) => {
   db.prepare("INSERT INTO sessions(token,user_id,expires) VALUES(?,?,?)").run(token, u.id, Date.now() + 12 * 3600 * 1000);
   const secure = req.protocol === "https" ? "; Secure" : "";
   res.setHeader("Set-Cookie", `sv_sid=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${12 * 3600}${secure}`);
-  res.json({ id: u.id, username: u.username, name: u.name, role: u.role });
+  res.json(userOut(u));
 });
 app.post("/api/logout", auth, (req, res) => {
   db.prepare("DELETE FROM sessions WHERE token=?").run(req.token);
@@ -141,14 +200,14 @@ app.get("/api/c/:col/:id", auth, colOk, (req, res) => {
 });
 app.put("/api/c/:col/:id", auth, colOk, (req, res) => {
   const { col, id } = req.params;
-  if (SO_ADMIN_ESCREVE.includes(col) && req.user.role !== "admin") return res.status(403).json({ error: "sem_permissao", code: "permission-denied" });
+  if (!pode(req.user, col, "write")) return res.status(403).json({ error: "sem_permissao", code: "permission-denied" });
   if (IMUTAVEIS.includes(col) && q.get.get(col, id)) return res.status(409).json({ error: "imutavel", code: "immutable" });
   if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) return res.status(400).json({ error: "dados" });
   setDoc(col, id, req.body); avisa(col); res.json({ ok: true });
 });
 app.patch("/api/c/:col/:id", auth, colOk, (req, res) => {
   const { col, id } = req.params;
-  if (SO_ADMIN_ESCREVE.includes(col) && req.user.role !== "admin") return res.status(403).json({ error: "sem_permissao", code: "permission-denied" });
+  if (!pode(req.user, col, "write")) return res.status(403).json({ error: "sem_permissao", code: "permission-denied" });
   if (IMUTAVEIS.includes(col)) return res.status(409).json({ error: "imutavel", code: "immutable" });
   const cur = q.get.get(col, id);
   if (!cur) return res.status(404).json({ error: "nao_existe", code: "not-found" });
@@ -156,7 +215,7 @@ app.patch("/api/c/:col/:id", auth, colOk, (req, res) => {
 });
 app.delete("/api/c/:col/:id", auth, colOk, (req, res) => {
   const { col, id } = req.params;
-  if (req.user.role !== "admin") return res.status(403).json({ error: "sem_permissao", code: "permission-denied" });
+  if (!pode(req.user, col, "delete")) return res.status(403).json({ error: "sem_permissao", code: "permission-denied" });
   if (IMUTAVEIS.includes(col)) return res.status(409).json({ error: "imutavel", code: "immutable" });
   q.del.run(col, id); avisa(col); res.json({ ok: true });
 });
@@ -169,19 +228,22 @@ app.get("/api/events", auth, (req, res) => {
 });
 
 /* usuários (administrador) */
+app.get("/api/permissoes", auth, soAdmin, (req, res) => res.json({ catalogo: CATALOGO, presets: Object.fromEntries(Object.entries(PRESETS).map(([k, v]) => [k, { nome: v.nome, perms: v.perms }])) }));
 app.get("/api/usuarios", auth, soAdmin, (req, res) =>
-  res.json(db.prepare("SELECT id,username,name,role,active,created_at FROM users ORDER BY name").all()));
+  res.json(db.prepare("SELECT * FROM users ORDER BY name").all().map((u) => Object.assign(userOut(u), { active: u.active, created_at: u.created_at }))));
 app.post("/api/usuarios", auth, soAdmin, (req, res) => {
-  const { username, name, role, password } = req.body || {};
+  const { username, name, role, password, perms, cargo } = req.body || {};
   if (!username || !name || !ROLES.includes(role) || !validaSenha(password)) return res.status(400).json({ error: "dados", msg: "Preencha usuário, nome, perfil e senha (mínimo 8 caracteres)." });
   if (!/^[a-z0-9._-]{3,40}$/i.test(username)) return res.status(400).json({ error: "dados", msg: "Usuário: 3 a 40 caracteres (letras, números, ponto, hífen ou _)." });
-  try { newUser(username, name, role, password); } catch (e) { return res.status(409).json({ error: "existe", msg: "Esse usuário já existe." }); }
+  try { newUser(username, name, role, password, role === "admin" ? null : (perms || PRESETS.operador.perms), cargo); } catch (e) { return res.status(409).json({ error: "existe", msg: "Esse usuário já existe." }); }
   res.json({ ok: true });
 });
 app.patch("/api/usuarios/:id", auth, soAdmin, (req, res) => {
   const u = db.prepare("SELECT * FROM users WHERE id=?").get(req.params.id);
   if (!u) return res.status(404).json({ error: "nao_existe" });
-  const { name, role, active, password } = req.body || {};
+  const { name, role, active, password, perms, cargo } = req.body || {};
+  if (perms && typeof perms === "object") db.prepare("UPDATE users SET perms=? WHERE id=?").run(JSON.stringify(limpaPerms(perms)), u.id);
+  if (typeof cargo === "string") db.prepare("UPDATE users SET cargo=? WHERE id=?").run(cargo.trim().slice(0, 60) || null, u.id);
   if (u.id === req.user.id && (active === false || (role && role !== "admin"))) return res.status(400).json({ error: "si_mesmo", msg: "Você não pode desativar nem rebaixar o seu próprio usuário." });
   if (name) db.prepare("UPDATE users SET name=? WHERE id=?").run(String(name).trim(), u.id);
   if (role && ROLES.includes(role)) db.prepare("UPDATE users SET role=? WHERE id=?").run(role, u.id);
