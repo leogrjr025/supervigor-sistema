@@ -283,22 +283,23 @@ app.post("/api/importar", auth, soAdmin, (req, res) => {
   res.json({ ok: true, registros: n });
 });
 
-/* estoque inicial dos vendedores (uma única vez; fica gravado como movimentação "Estoque inicial") */
-(function seedVendedores() {
+/* estoque dos vendedores: zerado a pedido do administrador (uma única vez). Guarda cópia antes de apagar. */
+(function zeraVendedores() {
   try {
-    if (q.get.get("_meta", "seed_vend_1")) return;
-    const PRODS = ["Vigor ConfiMax", "VigPhos Reprodução", "VigMax 30M", "VigMax Bezerro", "VigMax Pre-Parto", "VigMax 30MB", "AgroMilk Lactação", "Vigmilk Biossac", "VigPhos Leite Vitaminado", "VigPhos L Vitaminado MS", "Beef Plus Engorda", "VigMilk Bio Advantage", "VigPhos Mix 35", "Protevig Estrela", "VigMilk Bio 40", "VigMax Nucleo M", "Vigmilk 35 TP", "Vig Energy + @ M Novo", "VigPhos Corte", "Vigphós 90 ADE", "Vigphós Recria", "Biophós Creep", "Biophós Pré Parto", "Suino", "Protevig Aguas", "Biophós Bezerra"];
-    const SAULO = [12, 31, 4, 9, 5, 0, 5, 38, 0, 10, 0, 33, 9, 38, 6, 43, 12, 0, 5, 0, 0, 0, 1, 4, 1, 0];
-    const ts = new Date().toISOString();
+    if (q.get.get("_meta", "zerar_vend_1")) return;
+    const antigos = q.list.all("movvend");
+    if (antigos.length) {
+      try {
+        const dir = path.join(DATA_DIR, "backups"); fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, "movvend-antes-de-zerar.json"), JSON.stringify(antigos.map((r) => Object.assign(JSON.parse(r.data), { id: r.id }))));
+      } catch (e) {}
+    }
     db.exec("BEGIN");
-    PRODS.forEach((p, i) => {
-      if (!SAULO[i]) return;
-      const id = "ini_saulo_" + i;
-      setDoc("movvend", id, { id, ts, por: null, vend: "saulo", tipo: "entrada", produto: p, sacos: SAULO[i], data: "2026-12-17", obs: "Estoque inicial" });
-    });
-    setDoc("_meta", "seed_vend_1", { ts });
+    antigos.forEach((r) => q.del.run("movvend", r.id));
+    setDoc("_meta", "seed_vend_1", { ts: new Date().toISOString(), obs: "sem estoque inicial automático" });
+    setDoc("_meta", "zerar_vend_1", { ts: new Date().toISOString(), apagados: antigos.length });
     db.exec("COMMIT");
-  } catch (e) { try { db.exec("ROLLBACK"); } catch (_) {} console.error("seed vendedores falhou:", e.message); }
+  } catch (e) { try { db.exec("ROLLBACK"); } catch (_) {} console.error("zerar vendedores falhou:", e.message); }
 })();
 
 /* backup automático diário (mantém 30) */

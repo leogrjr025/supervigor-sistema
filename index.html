@@ -1249,7 +1249,6 @@ function renderHist(){
 
 /* ========== estoque dos vendedores (separado do estoque da fábrica) ========== */
 var VEND = [{ id: "saulo", view: "vsaulo", nome: "Saulo" }, { id: "maria", view: "vmaria", nome: "Maria Karoliny" }];
-var VEND_BASE = ["Vigor ConfiMax", "VigPhos Reprodução", "VigMax 30M", "VigMax Bezerro", "VigMax Pre-Parto", "VigMax 30MB", "AgroMilk Lactação", "Vigmilk Biossac", "VigPhos Leite Vitaminado", "VigPhos L Vitaminado MS", "Beef Plus Engorda", "VigMilk Bio Advantage", "VigPhos Mix 35", "Protevig Estrela", "VigMilk Bio 40", "VigMax Nucleo M", "Vigmilk 35 TP", "Vig Energy + @ M Novo", "VigPhos Corte", "Vigphós 90 ADE", "Vigphós Recria", "Biophós Creep", "Biophós Pré Parto", "Suino", "Protevig Aguas", "Biophós Bezerra"];
 function vKey(s){ return String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9+@]/g, ""); }
 function vendDe(id){ return VEND.filter(function(v){ return v.id === id; })[0]; }
 function vendLinhas(vid){
@@ -1260,7 +1259,6 @@ function vendLinhas(vid){
     if(!mapa[k]) mapa[k] = { k: k, nome: (cat[k] && cat[k].nome) || nome, sacos: 0, peso: (cat[k] && cat[k].peso) || 0 };
     return mapa[k];
   }
-  VEND_BASE.forEach(pega);
   S.movvend.forEach(function(m){
     if(m.vend !== vid) return;
     var l = pega(m.produto);
@@ -1292,7 +1290,7 @@ function renderVend(){
     $("#" + i + "-tb").innerHTML = vis.map(function(l){
       return '<tr><td>' + esc(l.nome) + '</td><td class="r"' + (l.sacos < 0 ? ' style="color:var(--crit,#b42318)"' : '') + '><b>' + fmtQ(l.sacos) + '</b></td><td class="r sub">' + (l.peso ? fmtKg(r3(l.sacos * l.peso)) : "—") + '</td>'
         + '<td class="r"><button class="btn small" data-act="ev-entrada" data-vend="' + v.id + '" data-p="' + esc(l.nome) + '">Entrada</button> <button class="btn small danger" data-act="ev-baixa" data-vend="' + v.id + '" data-p="' + esc(l.nome) + '"' + (l.sacos <= 0 ? ' disabled' : '') + '>Baixa</button></td></tr>';
-    }).join("") || '<tr><td colspan="4" class="sub">Nenhum produto encontrado.</td></tr>';
+    }).join("") || '<tr><td colspan="4" class="sub">' + (linhas.length ? "Nenhum produto encontrado." : "Nenhum produto neste estoque ainda. Clique em Lançar entrada e escolha o produto.") + '</td></tr>';
     var ms = S.movvend.filter(function(m){ return m.vend === v.id; }).sort(function(a, b){ return String(b.ts || "").localeCompare(String(a.ts || "")); });
     var sh = ms.slice(0, 40);
     $("#" + i + "-mv").innerHTML = sh.map(function(m){
@@ -1308,15 +1306,17 @@ async function vendMov(vid, tipo, prodNome){
   var linhas = vendLinhas(vid), ent = tipo === "entrada";
   var nomes = linhas.map(function(l){ return l.nome; });
   S.pacat.forEach(function(p){ if(p.ativo !== false && vKey(p.nome) && nomes.map(vKey).indexOf(vKey(p.nome)) < 0) nomes.push(p.nome); });
+  nomes.sort(byName);
+  if(!prodNome && !nomes.length){ toast("Cadastre os produtos na aba Produto acabado antes de lançar o estoque do vendedor."); return; }
   var atual = prodNome ? linhas.filter(function(l){ return vKey(l.nome) === vKey(prodNome); })[0] : null;
   var fields = [];
-  if(!prodNome) fields.push({ key: "produto", label: "Produto", list: nomes, placeholder: "Escolha ou digite o produto" });
+  if(!prodNome) fields.push({ key: "produto", label: "Produto", type: "select", options: [{ v: "", t: "Escolha o produto" }].concat(nomes.map(function(n){ return { v: n, t: n }; })) });
   fields.push({ key: "qtd", label: "Quantidade (sacos)", type: "num", value: "" });
   fields.push({ key: "data", label: "Data", type: "date", value: isoToday() });
   fields.push({ key: "obs", label: ent ? "Origem (opcional)" : "Cliente / destino (opcional)" });
   var r = await formModal({
     title: (ent ? "Entrada no estoque de " : "Baixa no estoque de ") + v.nome,
-    desc: prodNome ? (prodNome + " · saldo atual " + fmtQ(atual ? atual.sacos : 0) + " sacos") : "Informe o produto e a quantidade de sacos.",
+    desc: prodNome ? (prodNome + " · saldo atual " + fmtQ(atual ? atual.sacos : 0) + " sacos") : "Escolha o produto (da lista de Produto acabado) e informe a quantidade de sacos.",
     ok: ent ? "Registrar entrada" : "Registrar baixa", fields: fields,
     validate: function(x){
       var nome = prodNome || String(x.produto || "").trim();
