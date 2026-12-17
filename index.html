@@ -476,6 +476,8 @@ td.sub{color:var(--ink-2)}
     <a href="#produto" data-v="produto"><svg class="ic" aria-hidden="true"><use href="#i-produto"/></svg><span>Produto acabado</span></a>
     <a href="#entrada" data-v="entrada"><svg class="ic" aria-hidden="true"><use href="#i-entrada"/></svg><span>Entrada de lotes</span></a>
     <a href="#inventario" data-v="inventario"><svg class="ic" aria-hidden="true"><use href="#i-inventario"/></svg><span>Inventário</span></a>
+    <a href="#vsaulo" data-v="vsaulo"><svg class="ic" aria-hidden="true"><use href="#i-produto"/></svg><span>Estoque Saulo</span></a>
+    <a href="#vmaria" data-v="vmaria"><svg class="ic" aria-hidden="true"><use href="#i-produto"/></svg><span>Estoque Maria Karoliny</span></a>
     <p class="grp">Cadastros</p>
     <a href="#cadastro" data-v="cadastro"><svg class="ic" aria-hidden="true"><use href="#i-cadastro"/></svg><span>Cadastro de MP</span></a>
     <a href="#formulas" data-v="formulas"><svg class="ic" aria-hidden="true"><use href="#i-formulas"/></svg><span>Fórmulas</span></a>
@@ -660,6 +662,10 @@ td.sub{color:var(--ink-2)}
     <div id="pa-lista"></div>
   </section>
 
+  <!-- ESTOQUE DOS VENDEDORES (montado por script) -->
+  <section id="v-vsaulo" hidden></section>
+  <section id="v-vmaria" hidden></section>
+
   <!-- CARREGAMENTOS -->
   <section id="v-carregamentos" hidden>
     <div class="card" id="cg-form-card" hidden>
@@ -814,11 +820,11 @@ function toast(msg){
 /* ========== estado ========== */
 var S = {
   db: null, lotes: [], pa: [], formulas: [], ordens: [], movs: [], mps: [], log: [], uid: null, userCap: null, meuNome: "", nomes: {},
-  pacat: [], cargas: [], cgEdit: null, invs: [], invAberto: null, invDraft: {}, invFiltro: { q: "", so: "todos" }, cgMes: "", loaded: {}, view: "painel", busy: false,
+  pacat: [], movvend: [], cargas: [], cgEdit: null, invs: [], invAberto: null, invDraft: {}, invFiltro: { q: "", so: "todos" }, cgMes: "", loaded: {}, view: "painel", busy: false,
   mpBusca: "", mpZero: false, paBusca: "", paZero: false,
   ordFiltro: "abertas", histFiltro: "todos", openOrd: {}, editF: null, loteTouched: false, valTouched: false, batTouched: false
 };
-var VIEWS = ["painel", "producao", "formulas", "cadastro", "entrada", "mp", "produto", "carregamentos", "inventario", "historico"];
+var VIEWS = ["painel", "producao", "formulas", "cadastro", "entrada", "mp", "produto", "carregamentos", "inventario", "historico", "vsaulo", "vmaria"];
 
 /* ========== regras de negócio ========== */
 function statusVal(iso){
@@ -1240,12 +1246,103 @@ function renderHist(){
   $("#h-nota").textContent = ms.length > 300 ? "Mostrando as 300 mais recentes de " + ms.length + ". O CSV traz tudo." : "";
   resolveNomes(shown);
 }
+
+/* ========== estoque dos vendedores (separado do estoque da fábrica) ========== */
+var VEND = [{ id: "saulo", view: "vsaulo", nome: "Saulo" }, { id: "maria", view: "vmaria", nome: "Maria Karoliny" }];
+var VEND_BASE = ["Vigor ConfiMax", "VigPhos Reprodução", "VigMax 30M", "VigMax Bezerro", "VigMax Pre-Parto", "VigMax 30MB", "AgroMilk Lactação", "Vigmilk Biossac", "VigPhos Leite Vitaminado", "VigPhos L Vitaminado MS", "Beef Plus Engorda", "VigMilk Bio Advantage", "VigPhos Mix 35", "Protevig Estrela", "VigMilk Bio 40", "VigMax Nucleo M", "Vigmilk 35 TP", "Vig Energy + @ M Novo", "VigPhos Corte", "Vigphós 90 ADE", "Vigphós Recria", "Biophós Creep", "Biophós Pré Parto", "Suino", "Protevig Aguas", "Biophós Bezerra"];
+function vKey(s){ return String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9+@]/g, ""); }
+function vendDe(id){ return VEND.filter(function(v){ return v.id === id; })[0]; }
+function vendLinhas(vid){
+  var mapa = {}, cat = {};
+  S.pacat.forEach(function(p){ cat[vKey(p.nome)] = p; });
+  function pega(nome){
+    var k = vKey(nome);
+    if(!mapa[k]) mapa[k] = { k: k, nome: (cat[k] && cat[k].nome) || nome, sacos: 0, peso: (cat[k] && cat[k].peso) || 0 };
+    return mapa[k];
+  }
+  VEND_BASE.forEach(pega);
+  S.movvend.forEach(function(m){
+    if(m.vend !== vid) return;
+    var l = pega(m.produto);
+    l.sacos += (m.tipo === "baixa" ? -1 : 1) * (Number(m.sacos) || 0);
+  });
+  return Object.keys(mapa).map(function(k){ return mapa[k]; }).sort(function(a, b){ return byName(a.nome, b.nome); });
+}
+function vendSkeleton(v){
+  var i = "vd-" + v.id;
+  $("#v-" + v.view).innerHTML =
+    '<div class="card"><div class="bar-top"><div class="grow"><label for="' + i + '-busca" style="display:none">Buscar</label><input id="' + i + '-busca" type="search" placeholder="Buscar produto"></div>'
+    + '<button class="btn primary" data-act="ev-nova" data-vend="' + v.id + '">Lançar entrada</button></div>'
+    + '<div id="' + i + '-total" class="resumo"></div>'
+    + '<p class="hint" style="margin:8px 0">Este estoque é separado do da fábrica: não entra no total do painel nem no inventário. Entradas e baixas ficam registradas com data e responsável.</p>'
+    + '<label class="checkline"><input type="checkbox" id="' + i + '-zero"> Ocultar produtos zerados</label></div>'
+    + '<div class="card"><div class="tablewrap"><table><thead><tr><th>Produto</th><th class="r">Sacos</th><th class="r">Peso (kg)</th><th></th></tr></thead><tbody id="' + i + '-tb"></tbody></table></div></div>'
+    + '<div class="card"><h2 class="t">Últimas movimentações</h2><div class="tablewrap"><table><thead><tr><th>Data</th><th>Tipo</th><th>Produto</th><th class="r">Sacos</th><th>Observação</th><th>Quem</th></tr></thead><tbody id="' + i + '-mv"></tbody></table></div><p class="hint" id="' + i + '-nota" style="margin-top:8px"></p></div>';
+  $("#" + i + "-busca").addEventListener("input", renderVend);
+  $("#" + i + "-zero").addEventListener("change", renderVend);
+}
+VEND.forEach(vendSkeleton);
+function renderVend(){
+  VEND.forEach(function(v){
+    var i = "vd-" + v.id, busca = vKey($("#" + i + "-busca").value), ocultaZero = $("#" + i + "-zero").checked;
+    var linhas = vendLinhas(v.id), totSc = 0, totKg = 0, semPeso = 0;
+    linhas.forEach(function(l){ totSc += l.sacos; if(l.sacos){ if(l.peso) totKg += l.sacos * l.peso; else semPeso++; } });
+    $("#" + i + "-total").innerHTML = '<b>Total com ' + esc(v.nome) + ': ' + fmtQ(totSc) + ' sacos</b>' + (totKg ? ' · cerca de ' + fmtKg(r3(totKg)) + ' kg' + (semPeso ? ' (sem contar ' + semPeso + ' produto' + (semPeso > 1 ? 's' : '') + ' sem peso no cadastro)' : '') : '');
+    var vis = linhas.filter(function(l){ return (!ocultaZero || l.sacos !== 0) && (!busca || vKey(l.nome).indexOf(busca) >= 0); });
+    $("#" + i + "-tb").innerHTML = vis.map(function(l){
+      return '<tr><td>' + esc(l.nome) + '</td><td class="r"' + (l.sacos < 0 ? ' style="color:var(--crit,#b42318)"' : '') + '><b>' + fmtQ(l.sacos) + '</b></td><td class="r sub">' + (l.peso ? fmtKg(r3(l.sacos * l.peso)) : "—") + '</td>'
+        + '<td class="r"><button class="btn small" data-act="ev-entrada" data-vend="' + v.id + '" data-p="' + esc(l.nome) + '">Entrada</button> <button class="btn small danger" data-act="ev-baixa" data-vend="' + v.id + '" data-p="' + esc(l.nome) + '"' + (l.sacos <= 0 ? ' disabled' : '') + '>Baixa</button></td></tr>';
+    }).join("") || '<tr><td colspan="4" class="sub">Nenhum produto encontrado.</td></tr>';
+    var ms = S.movvend.filter(function(m){ return m.vend === v.id; }).sort(function(a, b){ return String(b.ts || "").localeCompare(String(a.ts || "")); });
+    var sh = ms.slice(0, 40);
+    $("#" + i + "-mv").innerHTML = sh.map(function(m){
+      var ent = m.tipo !== "baixa";
+      return '<tr><td>' + br(m.data) + '</td><td>' + (ent ? "Entrada" : "Baixa") + '</td><td>' + esc(m.produto) + '</td><td class="r">' + (ent ? "+" : "−") + ' ' + fmtQ(m.sacos) + '</td><td>' + esc(m.obs || "") + '</td><td>' + esc(nomeDe(m.por)) + '</td></tr>';
+    }).join("") || '<tr><td colspan="6" class="sub">Nenhuma movimentação ainda.</td></tr>';
+    $("#" + i + "-nota").textContent = ms.length > 40 ? "Mostrando as 40 mais recentes de " + ms.length + "." : "";
+    resolveNomes(sh);
+  });
+}
+async function vendMov(vid, tipo, prodNome){
+  var v = vendDe(vid); if(!v) return;
+  var linhas = vendLinhas(vid), ent = tipo === "entrada";
+  var nomes = linhas.map(function(l){ return l.nome; });
+  S.pacat.forEach(function(p){ if(p.ativo !== false && vKey(p.nome) && nomes.map(vKey).indexOf(vKey(p.nome)) < 0) nomes.push(p.nome); });
+  var atual = prodNome ? linhas.filter(function(l){ return vKey(l.nome) === vKey(prodNome); })[0] : null;
+  var fields = [];
+  if(!prodNome) fields.push({ key: "produto", label: "Produto", list: nomes, placeholder: "Escolha ou digite o produto" });
+  fields.push({ key: "qtd", label: "Quantidade (sacos)", type: "num", value: "" });
+  fields.push({ key: "data", label: "Data", type: "date", value: isoToday() });
+  fields.push({ key: "obs", label: ent ? "Origem (opcional)" : "Cliente / destino (opcional)" });
+  var r = await formModal({
+    title: (ent ? "Entrada no estoque de " : "Baixa no estoque de ") + v.nome,
+    desc: prodNome ? (prodNome + " · saldo atual " + fmtQ(atual ? atual.sacos : 0) + " sacos") : "Informe o produto e a quantidade de sacos.",
+    ok: ent ? "Registrar entrada" : "Registrar baixa", fields: fields,
+    validate: function(x){
+      var nome = prodNome || String(x.produto || "").trim();
+      if(!nome) return "Informe o produto.";
+      var q = parseNum(x.qtd); if(isNaN(q) || q <= 0 || Math.floor(q) !== q) return "Informe uma quantidade inteira de sacos, maior que zero.";
+      if(!ent){ var l = vendLinhas(vid).filter(function(z){ return vKey(z.nome) === vKey(nome); })[0]; var sd = l ? l.sacos : 0; if(q > sd) return "A quantidade é maior que o saldo (" + fmtQ(sd) + " sacos)."; }
+      return null;
+    }
+  });
+  if(!r) return;
+  var nome = prodNome || String(r.produto).trim(), q = parseNum(r.qtd);
+  var ex = linhas.filter(function(l){ return vKey(l.nome) === vKey(nome); })[0]; if(ex) nome = ex.nome;
+  var ok = await guard(async function(){
+    var id = uid();
+    await S.db.collection("movvend").doc(id).set({ id: id, ts: new Date().toISOString(), por: S.uid || null, vend: vid, tipo: tipo, produto: nome, sacos: q, data: r.data || isoToday(), obs: (r.obs || "").trim() });
+    await logAcao((ent ? "Entrada no estoque de " : "Baixa no estoque de ") + v.nome, nome + " · " + fmtQ(q) + " sc" + (r.obs && r.obs.trim() ? " · " + r.obs.trim() : ""));
+    return true;
+  });
+  if(ok) toast((ent ? "Entrada" : "Baixa") + " registrada: " + fmtQ(q) + " sc de " + nome + ".");
+}
 var rafId = 0;
 function renderAll(){
   if(rafId) return;
   rafId = requestAnimationFrame(function(){
     rafId = 0;
-    hidrata(); renderHeader(); renderPainel(); renderOrdens(); renderMP(); renderPACat(); renderPA(); renderCarregamentos(); renderInventario(); renderFormulas(); renderHist(); renderCadastro(); renderEntrada();
+    hidrata(); renderHeader(); renderPainel(); renderOrdens(); renderMP(); renderPACat(); renderPA(); renderCarregamentos(); renderInventario(); renderFormulas(); renderHist(); renderCadastro(); renderEntrada(); renderVend();
     fillProdSelect(); updateOrdPreview();
   });
 }
@@ -1261,7 +1358,9 @@ var PAGINAS = {
   produto: ["Produto acabado", "Cadastro dos produtos e estoque por lote."],
   carregamentos: ["Carregamentos", "Saídas de produto acabado e de matéria-prima, PDF para assinatura e relatório do mês."],
   inventario: ["Inventário", "Compare o estoque do sistema com a contagem física da fábrica."],
-  historico: ["Histórico", "Todas as movimentações e ações registradas, para auditoria."]
+  historico: ["Histórico", "Todas as movimentações e ações registradas, para auditoria."],
+  vsaulo: ["Estoque Saulo", "Produto acabado que está com o vendedor. Não entra no total do painel."],
+  vmaria: ["Estoque Maria Karoliny", "Produto acabado que está com a vendedora. Não entra no total do painel."]
 };
 function irPara(v){
   if(VIEWS.indexOf(v) < 0) v = "painel";
@@ -2624,6 +2723,7 @@ var ACT_PERM = {
   "cg-novo":"c_criar","cg-add":"c_criar","cg-rm":"c_criar","cg-salvar":"c_criar","cg-editar":"c_criar","cg-finalizar":"c_finalizar",
   "cg-cancelar":"c_cancelar","cg-cancelar-final":"c_cancelar_final",
   "inv-novo":"i_contar","inv-criar":"i_contar","inv-salvar":"i_contar","inv-concluir-ajuste":"i_concluir","inv-cancelar-ajuste":"i_concluir",
+  "ev-nova":"ev_entrada","ev-entrada":"ev_entrada","ev-baixa":"ev_baixa",
   "mp-nova":"e_lancar","mp-baixa":"mp_baixa","mp-ajuste":"mp_ajuste","mp-excluir":"mp_excluir",
   "pa-nova":"pa_entrada","pa-baixa":"pa_baixa","pa-ajuste":"pa_ajuste","pa-excluir":"pa_excluir",
   "pc-editar":"pa_cadastro","pc-inativar":"pa_cadastro","pc-reativar":"pa_cadastro",
@@ -2674,6 +2774,9 @@ document.addEventListener("click", function(e){
     case "ord-cancelar": { var ox = porId(S.ordens, id); if(ox) cancelarOrdem(ox); break; }
     case "ord-excluir": { var oe = porId(S.ordens, id); if(oe) confirmar("Excluir " + opLabel(oe.num), "A ordem cancelada será apagada.", "Excluir").then(function(ok){ if(ok) guard(async function(){ await S.db.collection("ordens").doc(oe.id).delete(); return true; }); }); break; }
     case "goto": navegar(b.dataset.v); break;
+    case "ev-nova": vendMov(b.dataset.vend, "entrada", null); break;
+    case "ev-entrada": vendMov(b.dataset.vend, "entrada", b.dataset.p); break;
+    case "ev-baixa": vendMov(b.dataset.vend, "baixa", b.dataset.p); break;
     case "c-inativar": { var cm = porId(S.mps, id); if(cm) confirmar("Inativar matéria-prima", cm.nome + " deixa de aparecer nas fórmulas novas. Lotes e histórico continuam guardados.", "Inativar").then(function(ok){ if(ok) guard(async function(){ await S.db.collection("mps").doc(cm.id).update({ ativo: false }); await logAcao("Matéria-prima inativada", cm.nome); return true; }); }); break; }
     case "c-reativar": { var cr = porId(S.mps, id); if(cr) guard(async function(){ await S.db.collection("mps").doc(cr.id).update({ ativo: true }); await logAcao("Matéria-prima reativada", cr.nome); return true; }); break; }
     case "pc-editar": { var pe = porId(S.pacat, id); if(pe) pcEditar(pe); break; }
@@ -2894,7 +2997,7 @@ function showLoad(msg, retry){
   bar.hidden = false;
 }
 document.addEventListener("click", function(e){ if(e.target && e.target.id === "retry") conectar(); });
-var KEYS = { inventarios: "invs", carregamentos: "cargas", lotes: "lotes", pa: "pa", pacat: "pacat", formulas: "formulas", ordens: "ordens", mov: "movs", mps: "mps", log: "log" };
+var KEYS = { inventarios: "invs", carregamentos: "cargas", lotes: "lotes", pa: "pa", pacat: "pacat", formulas: "formulas", ordens: "ordens", mov: "movs", mps: "mps", log: "log", movvend: "movvend" };
 var subs = [], loadTimer = null, conectado = false;
 function aplica(col, snap){
   var key = KEYS[col];
@@ -2902,6 +3005,7 @@ function aplica(col, snap){
     var o = Object.assign({}, d.data() || {}); o.id = d.id;
     if(col === "lotes" || col === "pa") o.qtd = Number(o.qtd) || 0;
     if(col === "pacat") o.peso = Number(o.peso) || 0;
+    if(col === "movvend") o.sacos = Number(o.sacos) || 0;
     if(col === "inventarios"){ o.num = Number(o.num) || 0; o.itens = o.itens || []; }
     if(col === "carregamentos"){ o.num = Number(o.num) || 0; o.itens = o.itens || []; o.totalSacos = Number(o.totalSacos) || 0; o.totalKg = Number(o.totalKg) || 0; }
     if(col === "ordens"){ o.num = Number(o.num) || 0; o.qtd = Number(o.qtd) || 0; o.kgTotal = Number(o.kgTotal) || 0; o.pesoUn = Number(o.pesoUn) || 0; o.itens = o.itens || []; o.nBatidas = Number(o.nBatidas) || 0; o.batidaKg = Number(o.batidaKg) || 0; }

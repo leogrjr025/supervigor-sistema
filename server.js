@@ -19,8 +19,8 @@ CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user_id TEXT NOT NUL
 try { db.exec("ALTER TABLE users ADD COLUMN perms TEXT"); } catch (e) {}
 try { db.exec("ALTER TABLE users ADD COLUMN cargo TEXT"); } catch (e) {}
 /* ---- permissões ---- */
-const COLS = ["inventarios", "lotes", "mov", "pa", "pacat", "formulas", "ordens", "mps", "log", "carregamentos"];
-const IMUTAVEIS = ["mov", "log"];                 // só criar, nunca alterar/apagar
+const COLS = ["inventarios", "lotes", "mov", "pa", "pacat", "formulas", "ordens", "mps", "log", "carregamentos", "movvend"];
+const IMUTAVEIS = ["mov", "log", "movvend"];                 // só criar, nunca alterar/apagar
 const ROLES = ["admin", "operador"];
 
 /* ---- permissões por usuário ---- */
@@ -28,7 +28,8 @@ const CATALOGO = [
   { titulo: "Abas que a pessoa pode ver", itens: [
     ["v_painel", "Painel"], ["v_producao", "Produção"], ["v_carregamentos", "Carregamentos"], ["v_inventario", "Inventário"],
     ["v_mp", "Estoque de MP"], ["v_produto", "Produto acabado"], ["v_entrada", "Entrada de lotes"], ["v_cadastro", "Cadastro de MP"],
-    ["v_formulas", "Fórmulas"], ["v_historico", "Histórico"] ] },
+    ["v_formulas", "Fórmulas"], ["v_historico", "Histórico"],
+    ["v_vsaulo", "Estoque Saulo (vendedor)"], ["v_vmaria", "Estoque Maria Karoliny (vendedora)"] ] },
   { titulo: "Produção", itens: [
     ["p_criar", "Criar ordem de produção"], ["p_concluir", "Concluir produção (dá baixa nas MP e entrada no estoque)"],
     ["p_cancelar", "Cancelar ordem"], ["p_excluir", "Excluir ordem"] ] },
@@ -42,17 +43,20 @@ const CATALOGO = [
   { titulo: "Produto acabado", itens: [
     ["pa_entrada", "Lançar lote de produto acabado"], ["pa_baixa", "Dar baixa manual em lote"], ["pa_ajuste", "Ajustar saldo de lote"], ["pa_excluir", "Excluir lote"],
     ["pa_cadastro", "Cadastrar, editar e inativar produtos"] ] },
+  { titulo: "Estoque dos vendedores (não entra no total do painel)", itens: [
+    ["ev_entrada", "Lançar entrada no estoque de um vendedor"], ["ev_baixa", "Dar baixa no estoque de um vendedor"] ] },
   { titulo: "Cadastros", itens: [
     ["mps_editar", "Cadastrar e inativar matérias-primas"], ["f_editar", "Criar, editar e excluir fórmulas"] ] }
 ];
 const TODAS = []; CATALOGO.forEach((g) => g.itens.forEach((i) => TODAS.push(i[0])));
 function mk(lista) { const o = {}; TODAS.forEach((k) => (o[k] = lista === "*" || lista.includes(k))); return o; }
 const VIEWS = TODAS.filter((k) => k.startsWith("v_"));
+const VIEWS_PADRAO = VIEWS.filter((k) => !k.startsWith("v_v"));  // abas dos vendedores só quem o administrador liberar
 const PRESETS = {
-  operador: { nome: "Operador (padrão)", perms: mk([...VIEWS, "p_criar", "p_concluir", "p_cancelar", "c_criar", "c_finalizar", "c_cancelar", "i_contar", "e_lancar", "mp_baixa", "pa_entrada", "pa_baixa", "mps_editar"]) },
+  operador: { nome: "Operador (padrão)", perms: mk([...VIEWS_PADRAO, "p_criar", "p_concluir", "p_cancelar", "c_criar", "c_finalizar", "c_cancelar", "i_contar", "e_lancar", "mp_baixa", "pa_entrada", "pa_baixa", "mps_editar"]) },
   socio: { nome: "Sócio (tudo, menos administrar usuários)", perms: mk("*") },
   expedicao: { nome: "Expedição (só a aba Carregamentos: monta a folha e cancela o que está em andamento)", perms: mk(["v_carregamentos", "c_criar", "c_cancelar"]) },
-  consulta: { nome: "Somente consulta", perms: mk(VIEWS) },
+  consulta: { nome: "Somente consulta", perms: mk(VIEWS_PADRAO) },
   nenhuma: { nome: "Nenhuma permissão", perms: mk([]) },
 };
 function permsEfetivas(u) {
@@ -128,6 +132,7 @@ const REGRAS = {
   mps: { w: ["mps_editar", "e_lancar", "p_concluir"], d: [] },
   lotes: { w: ["e_lancar", "mp_baixa", "mp_ajuste", "p_concluir", "c_finalizar", "c_cancelar_final", "i_concluir"], d: ["mp_excluir"] },
   pa: { w: ["pa_entrada", "pa_baixa", "pa_ajuste", "p_concluir", "c_finalizar", "c_cancelar_final", "i_concluir", "pa_cadastro"], d: ["pa_excluir"] },
+  movvend: { w: ["ev_entrada", "ev_baixa"], d: [] },
   mov: { w: TODAS.filter((k) => !k.startsWith("v_")), d: [] },
   log: { w: TODAS.filter((k) => !k.startsWith("v_")), d: [] },
 };
@@ -266,7 +271,7 @@ app.get("/api/backup", auth, soAdmin, (req, res) => res.json(exporta()));
 app.post("/api/importar", auth, soAdmin, (req, res) => {
   const b = req.body;
   if (!b || b.sistema !== "supervigor" || !b.colecoes) return res.status(400).json({ error: "formato", msg: "Arquivo inválido: use o 'Backup completo (JSON)' do sistema antigo." });
-  const vazio = COLS.every((c) => q.list.all(c).length === 0);
+  const vazio = COLS.filter((c) => c !== "movvend").every((c) => q.list.all(c).length === 0);
   if (!vazio && !req.query.forcar) return res.status(409).json({ error: "nao_vazio", msg: "O sistema já tem dados. A importação só é permitida em um sistema vazio." });
   let n = 0;
   db.exec("BEGIN");
@@ -277,6 +282,24 @@ app.post("/api/importar", auth, soAdmin, (req, res) => {
   COLS.forEach(avisa);
   res.json({ ok: true, registros: n });
 });
+
+/* estoque inicial dos vendedores (uma única vez; fica gravado como movimentação "Estoque inicial") */
+(function seedVendedores() {
+  try {
+    if (q.get.get("_meta", "seed_vend_1")) return;
+    const PRODS = ["Vigor ConfiMax", "VigPhos Reprodução", "VigMax 30M", "VigMax Bezerro", "VigMax Pre-Parto", "VigMax 30MB", "AgroMilk Lactação", "Vigmilk Biossac", "VigPhos Leite Vitaminado", "VigPhos L Vitaminado MS", "Beef Plus Engorda", "VigMilk Bio Advantage", "VigPhos Mix 35", "Protevig Estrela", "VigMilk Bio 40", "VigMax Nucleo M", "Vigmilk 35 TP", "Vig Energy + @ M Novo", "VigPhos Corte", "Vigphós 90 ADE", "Vigphós Recria", "Biophós Creep", "Biophós Pré Parto", "Suino", "Protevig Aguas", "Biophós Bezerra"];
+    const SAULO = [12, 31, 4, 9, 5, 0, 5, 38, 0, 10, 0, 33, 9, 38, 6, 43, 12, 0, 5, 0, 0, 0, 1, 4, 1, 0];
+    const ts = new Date().toISOString();
+    db.exec("BEGIN");
+    PRODS.forEach((p, i) => {
+      if (!SAULO[i]) return;
+      const id = "ini_saulo_" + i;
+      setDoc("movvend", id, { id, ts, por: null, vend: "saulo", tipo: "entrada", produto: p, sacos: SAULO[i], data: "2026-12-17", obs: "Estoque inicial" });
+    });
+    setDoc("_meta", "seed_vend_1", { ts });
+    db.exec("COMMIT");
+  } catch (e) { try { db.exec("ROLLBACK"); } catch (_) {} console.error("seed vendedores falhou:", e.message); }
+})();
 
 /* backup automático diário (mantém 30) */
 function backupAuto() {
